@@ -11,10 +11,16 @@ import {
   PanelPluginConfig,
   PluginPanelRequestError,
   type PluginActionResult,
+  type PluginCompletionInput,
+  type PluginCompletionResult,
+  type PluginCompletions,
+  type PluginCompletionSourceState,
+  pluginCompletionTargets,
   type PluginLink,
   type PluginLinkActivateInput,
   type PluginLinkActivation,
   pluginLinkMatches,
+  pluginLinkScheme,
   type PluginLinkCard,
   type PluginLinkCardInput,
   type PluginLinkResolution,
@@ -51,6 +57,8 @@ const CONFIGURATION_ERROR: PluginPanelSnapshot = {
 const REQUEST_TIMEOUT = Duration.seconds(10);
 /** The user is waiting on a click; past this the client follows the link instead. */
 const ACTIVATE_TIMEOUT = Duration.seconds(2);
+/** Suggestions arriving later than this are for a query the user has typed past. */
+const COMPLETE_TIMEOUT = Duration.seconds(3);
 
 const servesScope = (plugin: PanelPluginConfig, scope: PluginPanelScope) =>
   (plugin.scopes ?? ["thread"]).includes(scope);
@@ -64,6 +72,65 @@ const pluginLinksOf = (plugin: PanelPluginConfig): ReadonlyArray<PluginLink> =>
     ? (plugin.links ?? []).map(({ id, ...link }) => ({ pluginId: plugin.id, linkId: id, ...link }))
     : [];
 const isRequestError = Schema.is(PluginPanelRequestError);
+
+/**
+ * Link patterns of connected plugins as clients see them. A scheme of a plugin's own references
+ * belongs to the first plugin (by id) that claims it; a later claim is dropped, not shared.
+ */
+export function publishedPluginLinks(
+  plugins: ReadonlyArray<PanelPluginConfig>,
+): ReadonlyArray<PluginLink> {
+  const owners = new Map<string, string>();
+  return plugins
+    .toSorted((a, b) => a.id.localeCompare(b.id))
+    .flatMap(pluginLinksOf)
+    .filter((link) => {
+      const scheme = "prefix" in link ? pluginLinkScheme(link.prefix) : undefined;
+      if (scheme === undefined) return true;
+      const owner = owners.get(scheme) ?? link.pluginId;
+      owners.set(scheme, owner);
+      return owner === link.pluginId;
+    });
+}
+
+/** Completion sources count only for plugins the user let complete composer queries. */
+const pluginCompletionsOf = (
+  plugin: PanelPluginConfig,
+): ReadonlyArray<PluginCompletionSourceState> =>
+  servesScope(plugin, "completions")
+    ? (plugin.completions ?? []).map(({ id, ...source }) => ({
+        pluginId: plugin.id,
+        sourceId: id,
+        ...source,
+      }))
+    : [];
+
+/**
+ * Drops suggestions whose link the plugin could not have claimed: only http(s) URLs and its own
+ * schemes, never `javascript:` or another plugin's references.
+ */
+function acceptedCompletions(
+  result: PluginCompletionResult,
+  ownLinks: ReadonlyArray<PluginLink>,
+): PluginCompletionResult {
+  const ownSchemes = new Set(
+    ownLinks.flatMap((link) =>
+      "prefix" in link ? [pluginLinkScheme(link.prefix)].filter((scheme) => !!scheme) : [],
+    ),
+  );
+  const ids = new Set<string>();
+  return {
+    items: result.items.filter((item) => {
+      if (ids.has(item.id)) return false;
+      ids.add(item.id);
+      if (!("link" in item.insert)) return true;
+      const url = item.insert.link.url;
+      if (/^https?:\/\/[^\s/?#]+/i.test(url) && !/\s/.test(url)) return true;
+      const scheme = /^([a-z][a-z0-9+.-]*):\S+$/.exec(url)?.[1];
+      return scheme !== undefined && ownSchemes.has(scheme);
+    }),
+  };
+}
 
 const sameProjects = (a: ReadonlyArray<PluginProject>, b: ReadonlyArray<PluginProject>) =>
   a.length === b.length &&
@@ -107,6 +174,13 @@ export class PanelPlugins extends Context.Service<
       input: PluginLinkActivateInput,
       options: { readonly loopbackPeer: boolean },
     ) => Effect.Effect<PluginLinkActivation, PluginPanelRequestError>;
+    /** Completion sources of plugins serving them; keeps those plugins connected while open. */
+    readonly subscribeCompletions: () => Stream.Stream<ReadonlyArray<PluginCompletionSourceState>>;
+    /**
+     * Asks every connected source the query reaches for suggestions, together. A source that fails
+     * or is slow is left out, so one plugin never hides another's suggestions.
+     */
+    readonly complete: (input: PluginCompletionInput) => Effect.Effect<PluginCompletions>;
     /** Asks the plugin that declared `linkId` for a card, if `url` matches its pattern. */
     readonly linkCard: (
       input: PluginLinkCardInput,
@@ -390,7 +464,14 @@ const make = Effect.gen(function* () {
     },
   );
 
-  const subscribeLinks: PanelPlugins["Service"]["subscribeLinks"] = () =>
+  /**
+   * Keeps every configured plugin that `declares` something connected while a client watches, and
+   * publishes what the connected ones declare. Plugins not yet connected contribute nothing.
+   */
+  const retained = <A>(
+    declares: (plugin: PanelPluginConfig) => boolean,
+    project: (plugins: ReadonlyArray<PanelPluginConfig>) => ReadonlyArray<A>,
+  ): Stream.Stream<ReadonlyArray<A>> =>
     Stream.callback(
       (queue) =>
         Effect.gen(function* () {
@@ -407,17 +488,13 @@ const make = Effect.gen(function* () {
               for (const key of held.keys()) release(key);
             }),
           );
-          // Only connected plugins' links get cards; the rest stay plain links until they are.
           const connected = new Map<string, PanelPluginConfig>();
-          const publish = () =>
-            Queue.offerUnsafe(queue, [...connected.values()].flatMap(pluginLinksOf));
+          const publish = () => Queue.offerUnsafe(queue, project([...connected.values()]));
           yield* discovery.configs.pipe(
             Stream.runForEach(({ configs }) =>
               Effect.sync(() => {
                 const desired = new Map(
-                  configs
-                    .filter((plugin) => pluginLinksOf(plugin).length > 0)
-                    .map((plugin) => [encodeConfig(plugin), plugin] as const),
+                  configs.filter(declares).map((plugin) => [encodeConfig(plugin), plugin] as const),
                 );
                 for (const key of held.keys()) {
                   if (desired.has(key)) continue;
@@ -447,6 +524,60 @@ const make = Effect.gen(function* () {
         }),
       { bufferSize: 1, strategy: "sliding" },
     );
+
+  // Only connected plugins' links get cards; the rest stay plain links until they are.
+  const subscribeLinks: PanelPlugins["Service"]["subscribeLinks"] = () =>
+    retained((plugin) => pluginLinksOf(plugin).length > 0, publishedPluginLinks);
+
+  const subscribeCompletions: PanelPlugins["Service"]["subscribeCompletions"] = () =>
+    retained(
+      (plugin) => pluginCompletionsOf(plugin).length > 0,
+      (plugins) => plugins.flatMap(pluginCompletionsOf),
+    );
+
+  const complete: PanelPlugins["Service"]["complete"] = Effect.fn("PanelPlugins.complete")(
+    function* (input) {
+      const live = [...connections.values()].filter(({ connection }) => connection.connected);
+      const sources = live.flatMap(({ connection, plugin }) =>
+        pluginCompletionsOf(plugin).map((source) => ({ ...source, connection, plugin })),
+      );
+      const { narrowed, targets } = pluginCompletionTargets(sources, input.trigger, input.query);
+      if (targets.length === 0) return { narrowed, groups: [] };
+      const thread = yield* resolveThread(input.threadId).pipe(
+        Effect.orElseSucceed(() => undefined),
+      );
+      if (!thread) return { narrowed, groups: [] };
+      const groups = yield* Effect.forEach(
+        targets,
+        ({ source, query }) =>
+          send(
+            source.connection,
+            thread,
+            { type: "complete", sourceId: source.sourceId, query },
+            COMPLETE_TIMEOUT,
+          ).pipe(
+            Effect.map((result) =>
+              result.completions
+                ? [
+                    {
+                      pluginId: source.pluginId,
+                      sourceId: source.sourceId,
+                      label: source.label,
+                      items: acceptedCompletions(
+                        result.completions,
+                        publishedPluginLinks([source.plugin]),
+                      ).items,
+                    },
+                  ]
+                : [],
+            ),
+            Effect.orElseSucceed(() => []),
+          ),
+        { concurrency: "unbounded" },
+      );
+      return { narrowed, groups: groups.flat() };
+    },
+  );
 
   /** The connected plugin that declared `linkId`; it only ever sees links it claimed. */
   const claimedLink = Effect.fn("PanelPlugins.claimedLink")(function* (input: PluginLinkCardInput) {
@@ -539,6 +670,8 @@ const make = Effect.gen(function* () {
     act,
     surface,
     subscribeLinks,
+    subscribeCompletions,
+    complete,
     linkCard,
     linkResolve,
     linkActivate,

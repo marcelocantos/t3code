@@ -133,6 +133,7 @@ import { AssistantCitationChip } from "./chat/AssistantCitationChip";
 import { ModelMentionChip, modelMentionKey, modelMentionKeysAtom } from "./chat/ModelMentionChip";
 import { getTimelinePageScrollKey } from "./chat/pageScrollController";
 import { ContextChip } from "./ContextChip";
+import { PluginReferenceChip } from "./plugins/PluginLinkHover";
 import {
   ComposerContextActionsContext,
   ComposerContextReferenceChip,
@@ -653,6 +654,45 @@ function ComposerContextReferenceNodeView({ node, editor, getPos }: NodeViewProp
   );
 }
 
+/** `[label](scheme:…)` a plugin inserted from the `@` or `#` menu; `source` is the exact prompt text. */
+const ComposerPluginReferenceExtension = Node.create({
+  name: "composer-plugin-reference",
+  group: "inline",
+  inline: true,
+  atom: true,
+  selectable: true,
+  addAttributes() {
+    return {
+      url: { default: "" },
+      label: { default: "" },
+      source: { default: "" },
+    };
+  },
+  parseHTML() {
+    return [{ tag: "span[data-composer-plugin-reference]" }];
+  },
+  renderHTML({ HTMLAttributes }) {
+    return ["span", { "data-composer-plugin-reference": "", ...HTMLAttributes }];
+  },
+  addNodeView() {
+    return ReactNodeViewRenderer(ComposerPluginReferenceNodeView);
+  },
+});
+
+function ComposerPluginReferenceNodeView({ node }: NodeViewProps) {
+  const actions = use(ComposerContextActionsContext);
+  return (
+    <NodeViewWrapper as="span" className={CHIP_NODE_SELECTION_CLASS_NAME}>
+      <PluginReferenceChip
+        environmentId={actions.environmentId}
+        url={String(node.attrs.url)}
+        label={String(node.attrs.label)}
+        source={String(node.attrs.source)}
+      />
+    </NodeViewWrapper>
+  );
+}
+
 /** Wait for a character after '- ' so task markers reach their input rule before becoming bullets. */
 function listMarkerInputRule(find: RegExp, listType: "bulletList" | "orderedList"): InputRule {
   return new InputRule({
@@ -913,6 +953,7 @@ function createComposerExtensions(richText: boolean) {
     ComposerModelExtension,
     ComposerCitationExtension,
     ComposerContextReferenceExtension,
+    ComposerPluginReferenceExtension,
     ComposerChipSelectionExtension,
     ...(richText
       ? [

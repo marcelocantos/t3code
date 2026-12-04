@@ -263,6 +263,8 @@ const RPC_AGGREGATES = {
   [WS_METHODS.pluginPanelsSurface]: "plugins",
   [WS_METHODS.subscribePluginLinks]: "plugins",
   [WS_METHODS.pluginLinksCard]: "plugins",
+  [WS_METHODS.subscribePluginCompletions]: "plugins",
+  [WS_METHODS.pluginCompletionsComplete]: "plugins",
   [WS_METHODS.pluginLinksResolve]: "plugins",
   [WS_METHODS.pluginLinksActivate]: "plugins",
   [WS_METHODS.subscribePluginDiscovery]: "plugins",

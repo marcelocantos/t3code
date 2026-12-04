@@ -3543,6 +3543,8 @@ export const layerWsRpc = (
         [WS_METHODS.pluginPanelsAct]: (input) => panelPlugins.act(input),
         [WS_METHODS.pluginPanelsSurface]: (input) => panelPlugins.surface(input),
         [WS_METHODS.subscribePluginLinks]: () => panelPlugins.subscribeLinks(),
+        [WS_METHODS.subscribePluginCompletions]: () => panelPlugins.subscribeCompletions(),
+        [WS_METHODS.pluginCompletionsComplete]: (input) => panelPlugins.complete(input),
         [WS_METHODS.pluginLinksResolve]: (input) => panelPlugins.linkResolve(input),
         [WS_METHODS.pluginLinksActivate]: (input) =>
           panelPlugins.linkActivate(input, { loopbackPeer: peer.loopback }),

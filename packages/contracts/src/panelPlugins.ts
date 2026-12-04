@@ -13,14 +13,52 @@ const Tone = Schema.Literals(["default", "muted", "info", "success", "warning", 
  * `environment` panels sit in the left sidebar and see every project of the environment. `links`
  * shows the plugin's cards for chat links matching its declared patterns.
  */
-export const PluginPanelScope = Schema.Literals(["thread", "environment", "links"]);
+export const PluginPanelScope = Schema.Literals(["thread", "environment", "links", "completions"]);
 export type PluginPanelScope = typeof PluginPanelScope.Type;
-export const PluginPanelScopes = Schema.Array(PluginPanelScope).check(Schema.isMaxLength(3));
+export const PluginPanelScopes = Schema.Array(PluginPanelScope).check(Schema.isMaxLength(4));
 
-/** An absolute http(s) URL prefix with a path, so `https://a.example` cannot match `a.example.evil`. */
+/** Schemes a plugin cannot claim: the web's, the browser's dangerous ones, and T3's own. */
+const RESERVED_LINK_SCHEMES = new Set([
+  "http",
+  "https",
+  "file",
+  "t3",
+  "javascript",
+  "data",
+  "vbscript",
+  "blob",
+  "about",
+  "mailto",
+  "sandbox",
+]);
+
+/**
+ * The scheme of a plugin's own references, as in `bullseye:`; undefined for anything else. One
+ * letter is a Windows drive (`C:`), never a scheme.
+ */
+export const pluginLinkScheme = (prefix: string): string | undefined => {
+  const match = /^([a-z][a-z0-9+.-]{1,31}):/.exec(prefix);
+  // T3's own links use `t3-…` schemes (`t3-citation:`, `t3-thread:`).
+  return match && !RESERVED_LINK_SCHEMES.has(match[1]!) && !/^t3[-+.]/.test(match[1]!)
+    ? match[1]
+    : undefined;
+};
+
+/** A link in a scheme a plugin could own: it names something only that plugin can show. */
+export const isPluginReferenceUrl = (url: string): boolean =>
+  /^\S+$/.test(url) && pluginLinkScheme(url) !== undefined && !url.endsWith(":");
+
+/**
+ * An absolute http(s) URL prefix with a path, so `https://a.example` cannot match `a.example.evil`,
+ * or the start of a reference in a scheme the plugin owns, such as `bullseye:`.
+ */
 export const PluginLinkPrefix = Schema.String.check(
   Schema.isMaxLength(2048),
-  Schema.isPattern(/^https?:\/\/[^\s/?#@]+\/\S*$/),
+  Schema.makeFilter(
+    (prefix) =>
+      /^https?:\/\/[^\s/?#@]+\/\S*$/.test(prefix) ||
+      (/^\S+$/.test(prefix) && pluginLinkScheme(prefix) !== undefined),
+  ),
 );
 /**
  * A pattern matched against a whole http(s) URL, or a file link's absolute path. `*` and `?` stay
@@ -61,6 +99,42 @@ export const PluginLinkPattern = Schema.Union([
 export type PluginLinkPattern = typeof PluginLinkPattern.Type;
 export const PluginLinkPatterns = Schema.Array(PluginLinkPattern).check(Schema.isMaxLength(16));
 
+export const PluginCompletionTrigger = Schema.Literals(["@", "#"]);
+export type PluginCompletionTrigger = typeof PluginCompletionTrigger.Type;
+/** The word before `:` that narrows a query to one source, as in `@target:T10`. */
+export const PluginCompletionPrefix = Schema.String.check(
+  Schema.isPattern(/^[a-z][a-z0-9-]{0,23}$/),
+);
+/** Longest query a source's `match` pattern is ever run against. */
+const PLUGIN_COMPLETION_QUERY_MAX_CHARS = 64;
+/**
+ * A pattern for queries typed without a prefix. It must be anchored with `^`, compile as a `u`
+ * regex, and avoid repeating a group that itself contains a quantifier, which can backtrack for ages.
+ */
+export const PluginCompletionMatch = Schema.String.check(
+  Schema.isMaxLength(128),
+  Schema.makeFilter((source) => {
+    if (!source.startsWith("^") || /\([^)]*[*+?}][^)]*\)\s*(?:[*+]|\{\d*,)/.test(source))
+      return false;
+    try {
+      return new RegExp(source, "u").source.length > 0;
+    } catch {
+      return false;
+    }
+  }),
+);
+export const PluginCompletionSource = Schema.Struct({
+  id: Id,
+  trigger: PluginCompletionTrigger,
+  label: ShortLabel,
+  prefix: Schema.optional(PluginCompletionPrefix),
+  match: Schema.optional(PluginCompletionMatch),
+});
+export type PluginCompletionSource = typeof PluginCompletionSource.Type;
+export const PluginCompletionSources = Schema.Array(PluginCompletionSource).check(
+  Schema.isMaxLength(8),
+);
+
 export const PanelPluginConfig = Schema.Struct({
   id: Id,
   connection: Schema.Union([
@@ -75,6 +149,8 @@ export const PanelPluginConfig = Schema.Struct({
   scopes: Schema.optional(PluginPanelScopes),
   /** Link patterns the plugin shows cards for; used only with the `links` scope. */
   links: Schema.optional(PluginLinkPatterns),
+  /** Composer completion sources; used only with the `completions` scope. */
+  completions: Schema.optional(PluginCompletionSources),
 });
 export type PanelPluginConfig = typeof PanelPluginConfig.Type;
 
@@ -421,6 +497,107 @@ export const PluginLinkCard = Schema.Union([
 ]);
 export type PluginLinkCard = typeof PluginLinkCard.Type;
 
+/** A completion source of a connected plugin, as clients offer it in the composer. */
+export const PluginCompletionSourceState = Schema.Struct({
+  pluginId: Id,
+  sourceId: Id,
+  trigger: PluginCompletionTrigger,
+  label: ShortLabel,
+  prefix: Schema.optional(PluginCompletionPrefix),
+  match: Schema.optional(PluginCompletionMatch),
+});
+export type PluginCompletionSourceState = typeof PluginCompletionSourceState.Type;
+export const PluginCompletionSourcesState = Schema.Array(PluginCompletionSourceState).check(
+  Schema.isMaxLength(160),
+);
+
+export const PluginCompletionInput = Schema.Struct({
+  threadId: ThreadId,
+  trigger: PluginCompletionTrigger,
+  /** Room for a `prefix:` before the longest query a source sees. */
+  query: Schema.String.check(Schema.isMaxLength(PLUGIN_COMPLETION_QUERY_MAX_CHARS + 25)),
+});
+export type PluginCompletionInput = typeof PluginCompletionInput.Type;
+
+/**
+ * The sources a composer query goes to, with the query each sees. `@target:T10` goes only to the
+ * sources whose prefix is `target`, as `T10`, and narrows the menu to them. Otherwise every source
+ * whose `match` accepts the whole query gets it. An empty query goes nowhere.
+ */
+export function pluginCompletionTargets<S extends PluginCompletionSourceState>(
+  sources: ReadonlyArray<S>,
+  trigger: PluginCompletionTrigger,
+  query: string,
+): { readonly narrowed: boolean; readonly targets: ReadonlyArray<{ source: S; query: string }> } {
+  const forTrigger = sources.filter((source) => source.trigger === trigger);
+  const prefixed = /^([a-z][a-z0-9-]{0,23}):(.*)$/su.exec(query);
+  if (prefixed) {
+    const named = forTrigger.filter((source) => source.prefix === prefixed[1]);
+    if (named.length > 0) {
+      const rest = prefixed[2]!;
+      return {
+        narrowed: true,
+        targets:
+          rest.length > PLUGIN_COMPLETION_QUERY_MAX_CHARS
+            ? []
+            : named.map((source) => ({ source, query: rest })),
+      };
+    }
+  }
+  if (query.length === 0 || query.length > PLUGIN_COMPLETION_QUERY_MAX_CHARS)
+    return { narrowed: false, targets: [] };
+  return {
+    narrowed: false,
+    targets: forTrigger
+      .filter((source) => source.match !== undefined && new RegExp(source.match, "u").test(query))
+      .map((source) => ({ source, query })),
+  };
+}
+
+/**
+ * What choosing a suggestion puts in the message: plain `text`, or a `link` the plugin can claim
+ * with its link patterns, so the reference gets the plugin's card. A link is an http(s) URL or one
+ * in a scheme the same plugin claims.
+ */
+export const PluginCompletionInsert = Schema.Union([
+  Schema.Struct({ text: Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(2048)) }),
+  Schema.Struct({
+    link: Schema.Struct({
+      url: Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(2048)),
+      text: ShortLabel,
+    }),
+  }),
+]);
+export type PluginCompletionInsert = typeof PluginCompletionInsert.Type;
+export const PluginCompletionItem = Schema.Struct({
+  id: Id,
+  label: ShortLabel,
+  detail: Schema.optional(Schema.String.check(Schema.isMaxLength(200))),
+  /** The query names this item exactly, so it ranks above every built-in suggestion. */
+  exact: Schema.optional(Schema.Boolean),
+  insert: PluginCompletionInsert,
+});
+export type PluginCompletionItem = typeof PluginCompletionItem.Type;
+export const PluginCompletionResult = Schema.Struct({
+  items: Schema.Array(PluginCompletionItem).check(Schema.isMaxLength(20)),
+});
+export type PluginCompletionResult = typeof PluginCompletionResult.Type;
+
+/** One source's suggestions; sources that failed or timed out are left out. */
+export const PluginCompletionGroup = Schema.Struct({
+  pluginId: Id,
+  sourceId: Id,
+  label: ShortLabel,
+  items: Schema.Array(PluginCompletionItem).check(Schema.isMaxLength(20)),
+});
+export type PluginCompletionGroup = typeof PluginCompletionGroup.Type;
+export const PluginCompletions = Schema.Struct({
+  /** The query named a source with `prefix:`, so only plugin suggestions belong in the menu. */
+  narrowed: Schema.Boolean,
+  groups: Schema.Array(PluginCompletionGroup).check(Schema.isMaxLength(160)),
+});
+export type PluginCompletions = typeof PluginCompletions.Type;
+
 // ── Plugin wire protocol (T3 server ↔ plugin) ──────────────────────────────────────────────────
 
 export const PluginLinkWebCard = Schema.Struct({
@@ -447,6 +624,8 @@ export const PluginResultMessage = Schema.Union([
     link: Schema.optional(PluginLinkResolution),
     /** Link activation only: whether the plugin handled the click. */
     activate: Schema.optional(PluginLinkActivation),
+    /** Completion requests only: the suggestions for the query. */
+    completions: Schema.optional(PluginCompletionResult),
   }),
   Schema.Struct({
     type: Schema.Literal("result"),

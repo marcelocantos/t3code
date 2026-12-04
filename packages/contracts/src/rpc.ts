@@ -44,6 +44,9 @@ import {
 import {
   PluginActionResult,
   PluginLinkCard,
+  PluginCompletionInput,
+  PluginCompletions,
+  PluginCompletionSourcesState,
   PluginLinkActivateInput,
   PluginLinkActivation,
   PluginLinkCardInput,
@@ -771,6 +774,8 @@ export const WS_METHODS = {
   pluginLinksCard: "pluginLinks.card",
   pluginLinksResolve: "pluginLinks.resolve",
   pluginLinksActivate: "pluginLinks.activate",
+  subscribePluginCompletions: "subscribePluginCompletions",
+  pluginCompletionsComplete: "pluginCompletions.complete",
   subscribePluginDiscovery: "subscribePluginDiscovery",
   pluginDiscoveryAct: "pluginDiscovery.act",
   subscribeDiscoveredLocalServers: "subscribeDiscoveredLocalServers",
@@ -2141,6 +2146,19 @@ const WsPluginLinksActivateRpc = Rpc.make(WS_METHODS.pluginLinksActivate, {
   error: Schema.Union([PluginPanelRequestError, EnvironmentAuthorizationError]),
 });
 
+const WsSubscribePluginCompletionsRpc = Rpc.make(WS_METHODS.subscribePluginCompletions, {
+  payload: Schema.Struct({}),
+  success: PluginCompletionSourcesState,
+  error: EnvironmentAuthorizationError,
+  stream: true,
+});
+
+const WsPluginCompletionsCompleteRpc = Rpc.make(WS_METHODS.pluginCompletionsComplete, {
+  payload: PluginCompletionInput,
+  success: PluginCompletions,
+  error: EnvironmentAuthorizationError,
+});
+
 const WsSubscribePluginDiscoveryRpc = Rpc.make(WS_METHODS.subscribePluginDiscovery, {
   payload: Schema.Struct({}),
   success: PluginDiscoverySnapshot,
@@ -2825,6 +2843,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsPluginLinksCardRpc,
   WsPluginLinksResolveRpc,
   WsPluginLinksActivateRpc,
+  WsSubscribePluginCompletionsRpc,
+  WsPluginCompletionsCompleteRpc,
   WsSubscribePluginDiscoveryRpc,
   WsPluginDiscoveryActRpc,
   WsSubscribeDiscoveredLocalServersRpc,

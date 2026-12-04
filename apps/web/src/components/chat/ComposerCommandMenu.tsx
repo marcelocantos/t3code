@@ -7,6 +7,7 @@ import {
 import {
   type EnvironmentId,
   type EnvironmentMachineKind,
+  type PluginCompletionInsert,
   type ProjectEntry,
   type ProviderDriverKind,
   type ProviderInstanceId,
@@ -20,6 +21,7 @@ import {
   FolderIcon,
   MessagesSquareIcon,
   PackageIcon,
+  PuzzleIcon,
   SettingsIcon,
   UserRoundIcon,
   type LucideIcon,
@@ -90,6 +92,15 @@ export type ComposerCommandItem =
       type: "environment";
       environmentId: EnvironmentId;
       machine: EnvironmentMachineKind;
+      label: string;
+      description: string;
+    }
+  | {
+      id: string;
+      type: "plugin";
+      /** The plugin source that suggested it, shown as a badge. */
+      sourceLabel: string;
+      insert: PluginCompletionInsert;
       label: string;
       description: string;
     }
@@ -263,6 +274,9 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
           theme={props.resolvedTheme}
         />
       ) : null}
+      {props.item.type === "plugin" ? (
+        <PuzzleIcon aria-hidden="true" className="size-4 shrink-0 text-secondary-label" />
+      ) : null}
       {props.item.type === "thread" ? (
         <MessagesSquareIcon aria-hidden="true" className="size-4 shrink-0 text-secondary-label" />
       ) : null}
@@ -315,6 +329,11 @@ const ComposerCommandMenuItem = memo(function ComposerCommandMenuItem(props: {
           </TooltipTrigger>
           <TooltipPopup>{props.item.description}</TooltipPopup>
         </Tooltip>
+        {props.item.type === "plugin" ? (
+          <Badge className="ms-auto" variant="secondary">
+            {props.item.sourceLabel}
+          </Badge>
+        ) : null}
         {skillSourceKind ? (
           <SkillSourceBadge
             kind={skillSourceKind}

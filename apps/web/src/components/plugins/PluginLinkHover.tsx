@@ -8,6 +8,7 @@ import type { EnvironmentId, PluginLink } from "@t3tools/contracts";
 import { useEffect, useId, useRef, useSyncExternalStore, type ReactNode } from "react";
 import { useEnvironmentQuery } from "../../state/query";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { ContextChip, ContextChipLabel } from "../ContextChip";
 import { PluginSurfaceHost, usePluginSurfaceHost } from "./PluginSurfaceHost";
 import { pluginLinks } from "./pluginState";
 
@@ -78,6 +79,83 @@ export function PluginLinkHover(props: {
         local={props.local}
       >
         {match.card === false ? props.children : props.link}
+      </LinkCardTrigger>
+    </PluginSurfaceHost>
+  );
+}
+
+/**
+ * A reference in a scheme a plugin owns, such as `bullseye:github.com/acme/repo#T10`. It never
+ * navigates: clicking shows the plugin's card, unless the plugin takes the click over. A reference
+ * no connected plugin claims is plain text.
+ */
+export function PluginReferenceLink(props: {
+  environmentId: EnvironmentId | null;
+  url: string;
+  local: boolean;
+  children: ReactNode;
+}) {
+  const query = useEnvironmentQuery(
+    props.environmentId === null
+      ? null
+      : pluginLinks.links({ environmentId: props.environmentId, input: {} }),
+  );
+  const match = query.data ? matchPluginLink(query.data, props.url) : undefined;
+  if (props.environmentId === null || match === undefined) return <span>{props.children}</span>;
+  return (
+    <PluginSurfaceHost>
+      <LinkCardTrigger
+        environmentId={props.environmentId}
+        link={match.click === "activate" ? match : { ...match, click: "card" }}
+        url={props.url}
+        local={props.local}
+      >
+        <a role="button" tabIndex={0} data-plugin-reference="">
+          {props.children}
+        </a>
+      </LinkCardTrigger>
+    </PluginSurfaceHost>
+  );
+}
+
+/**
+ * A plugin reference in the composer, as a chip. Hover, focus or a click shows the plugin's card,
+ * as the sent message will; clicks are never handed to the plugin while the message is a draft.
+ * A link no connected plugin claims stays as the Markdown the user wrote.
+ */
+export function PluginReferenceChip(props: {
+  environmentId: EnvironmentId | null;
+  url: string;
+  label: string;
+  source: string;
+}) {
+  const query = useEnvironmentQuery(
+    props.environmentId === null
+      ? null
+      : pluginLinks.links({ environmentId: props.environmentId, input: {} }),
+  );
+  const match = query.data ? matchPluginLink(query.data, props.url) : undefined;
+  const chip = (
+    <ContextChip
+      kind="neutral"
+      render={<button type="button" />}
+      contentEditable={false}
+      spellCheck={false}
+      data-composer-plugin-reference-chip="true"
+    >
+      <ContextChipLabel>{props.label}</ContextChipLabel>
+    </ContextChip>
+  );
+  if (props.environmentId === null || match === undefined) return <span>{props.source}</span>;
+  return (
+    <PluginSurfaceHost>
+      <LinkCardTrigger
+        environmentId={props.environmentId}
+        link={{ ...match, click: "card" }}
+        url={props.url}
+        local={false}
+      >
+        {chip}
       </LinkCardTrigger>
     </PluginSurfaceHost>
   );

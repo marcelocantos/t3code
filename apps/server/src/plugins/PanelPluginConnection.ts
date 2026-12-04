@@ -9,6 +9,7 @@ import {
   PluginSidecarReady,
   type PanelPluginConfig,
   type PluginActionResult,
+  type PluginCompletionResult,
   type PluginLinkActivation,
   type PluginLinkResolution,
   type PluginLinkWebCard,
@@ -42,11 +43,15 @@ type Subscription = {
   emit: (snapshot: PluginPanelSnapshot, endpoint?: string) => void;
 };
 
-/** `web` answers only link card requests, `link` only link resolution, `activate` only clicks. */
+/**
+ * `web` answers only link card requests, `link` only link resolution, `activate` only clicks,
+ * `completions` only completion requests.
+ */
 export type PluginRequestResult = PluginActionResult & {
   readonly web?: PluginLinkWebCard;
   readonly link?: PluginLinkResolution;
   readonly activate?: PluginLinkActivation;
+  readonly completions?: PluginCompletionResult;
 };
 export type PluginRequestOutcome = PluginRequestResult | PluginPanelRequestError;
 
@@ -78,6 +83,11 @@ export type PluginRequestFrame =
       readonly linkId: string;
       readonly url: string;
       readonly client: { readonly local: boolean };
+    }
+  | {
+      readonly type: "complete";
+      readonly sourceId: string;
+      readonly query: string;
     };
 
 const targetFields = (target: PluginFrameTarget) =>
@@ -357,6 +367,7 @@ export class PanelPluginConnection {
                     ...(message.web ? { web: message.web } : {}),
                     ...(message.link ? { link: message.link } : {}),
                     ...(message.activate ? { activate: message.activate } : {}),
+                    ...(message.completions ? { completions: message.completions } : {}),
                   }
                 : new PluginPanelRequestError({
                     reason: "rejected",
