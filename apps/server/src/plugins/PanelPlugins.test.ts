@@ -88,6 +88,34 @@ const startPlugin = Effect.acquireRelease(
                 : { ...result, ok: true, activate: { handled: message.client.local } },
             );
             break;
+          case "complete":
+            reply({
+              ...result,
+              ok: true,
+              completions: {
+                items: [
+                  {
+                    id: "t10",
+                    label: "T10",
+                    detail: `in ${message.cwd} for ${message.query}`,
+                    exact: true,
+                    insert: { link: { url: "ledger://acme/T10", text: "🎯T10" } },
+                  },
+                  { id: "plain", label: "Plain", insert: { text: "plain" } },
+                  {
+                    id: "stolen",
+                    label: "Stolen",
+                    insert: { link: { url: "other://acme/T10", text: "T10" } },
+                  },
+                  {
+                    id: "script",
+                    label: "Script",
+                    insert: { link: { url: "javascript:alert(1)", text: "x" } },
+                  },
+                ],
+              },
+            });
+            break;
           case "resolve":
             reply({
               ...result,
@@ -601,3 +629,130 @@ it.live("serves link cards only for declared prefixes of plugins with the links 
     }).pipe(Effect.provide(layer));
   }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );
+
+it.live(
+  "routes completion queries with the thread's workspace and drops links it cannot claim",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3code-panel-plugins-" });
+      const manifestDirectory = path.join(baseDir, "plugins");
+      yield* fs.makeDirectory(manifestDirectory, { recursive: true, mode: 0o700 });
+      yield* fs.makeDirectory(path.join(baseDir, "userdata"), { recursive: true });
+      const plugin = yield* startPlugin;
+      const completions = [
+        { id: "target", trigger: "@" as const, label: "Targets", prefix: "target", match: "^T\\d" },
+      ];
+      yield* fs.writeFileString(
+        path.join(baseDir, "userdata", "panel-plugins.json"),
+        JSON.stringify([
+          {
+            id: "ledger",
+            connection: { kind: "server", baseUrl: `${plugin.origin}/plugins/ledger` },
+            scopes: ["links", "completions"],
+            links: [{ id: "target", prefix: "ledger://", click: "card" }],
+            completions,
+          },
+          {
+            id: "unscoped",
+            connection: { kind: "server", baseUrl: `${plugin.origin}/plugins/unscoped` },
+            completions,
+          },
+        ]),
+      );
+      const layer = testLayer(
+        baseDir,
+        manifestDirectory,
+        { current: [] },
+        yield* Queue.unbounded<unknown>(),
+      );
+      yield* Effect.gen(function* () {
+        const panels = yield* PanelPlugins.PanelPlugins;
+        const seen = yield* Queue.unbounded<ReadonlyArray<unknown>>();
+        yield* panels.subscribeCompletions().pipe(
+          Stream.runForEach((value) => Queue.offer(seen, value)),
+          Effect.forkScoped,
+        );
+        const listed = yield* Stream.fromQueue(seen).pipe(
+          Stream.filter((value) => value.length > 0),
+          Stream.runHead,
+        );
+        assert.deepStrictEqual(Option.getOrThrow(listed), [
+          {
+            pluginId: "ledger",
+            sourceId: "target",
+            trigger: "@",
+            label: "Targets",
+            prefix: "target",
+            match: "^T\\d",
+          },
+        ]);
+
+        const threadId = ThreadId.make("open-thread");
+        const result = yield* panels.complete({ threadId, trigger: "@", query: "T1" });
+        assert.equal(result.narrowed, false);
+        assert.deepStrictEqual(
+          result.groups.map((group) => [group.pluginId, group.label]),
+          [["ledger", "Targets"]],
+        );
+        assert.deepStrictEqual(
+          result.groups[0]?.items.map((item) => item.id),
+          ["t10", "plain"],
+        );
+        assert.equal(result.groups[0]?.items[0]?.detail, "in /work/tree for T1");
+        const sent = yield* plugin.frame((frame) => frame.message.type === "complete");
+        assert.deepStrictEqual(
+          [sent.path, sent.message.sourceId, sent.message.query, sent.message.cwd],
+          ["/plugins/ledger", "target", "T1", "/work/tree"],
+        );
+
+        // The prefix narrows to the source and strips itself; a query the pattern refuses, or a
+        // trigger the source does not serve, never reaches the plugin.
+        const narrowed = yield* panels.complete({ threadId, trigger: "@", query: "target:10" });
+        assert.equal(narrowed.narrowed, true);
+        const prefixed = yield* plugin.frame(
+          (frame) => frame.message.type === "complete" && frame.message.query === "10",
+        );
+        assert.equal(prefixed.message.sourceId, "target");
+        const before = plugin.frames.filter((frame) => frame.message.type === "complete").length;
+        assert.deepStrictEqual(
+          yield* panels.complete({ threadId, trigger: "@", query: "readme" }),
+          {
+            narrowed: false,
+            groups: [],
+          },
+        );
+        assert.deepStrictEqual(yield* panels.complete({ threadId, trigger: "#", query: "T1" }), {
+          narrowed: false,
+          groups: [],
+        });
+        assert.equal(
+          plugin.frames.filter((frame) => frame.message.type === "complete").length,
+          before,
+        );
+        assert.equal(
+          plugin.frames.some((frame) => frame.path === "/plugins/unscoped"),
+          false,
+        );
+      }).pipe(Effect.provide(layer));
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
+
+it("gives a reference scheme to the first plugin that claims it", () => {
+  const config = (id: string, prefix: string) => ({
+    id,
+    connection: { kind: "server" as const, baseUrl: "http://127.0.0.1:1/" },
+    scopes: ["links" as const],
+    links: [{ id: "ref", prefix }],
+  });
+  const links = PanelPlugins.publishedPluginLinks([
+    config("zeta", "ledger://"),
+    config("alpha", "ledger://other/"),
+    config("beta", "https://beta.example/x/"),
+  ]);
+  assert.deepStrictEqual(
+    links.map((link) => link.pluginId),
+    ["alpha", "beta"],
+  );
+});

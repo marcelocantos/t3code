@@ -1,6 +1,7 @@
 // @effect-diagnostics globalDate:off - Plugin dates are local calendar days chosen in the UI, not instants.
 import {
   WS_METHODS,
+  isPluginReferenceUrl,
   pluginLinkMatches,
   pluginLinkStem,
   type PluginLink,
@@ -15,6 +16,7 @@ import type { MFunctionType } from "gt-i18n/types";
 import type { EnvironmentRegistry } from "../connection/registry.ts";
 import {
   createEnvironmentRpcCommand,
+  createEnvironmentRpcQueryAtomFamily,
   createEnvironmentRpcSubscriptionAtomFamily,
 } from "./runtime.ts";
 
@@ -50,6 +52,30 @@ export function createPanelPluginCommands<R, E>(
     surface: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:plugin-panels:surface",
       tag: WS_METHODS.pluginPanelsSurface,
+    }),
+  };
+}
+
+/**
+ * Completion sources of an environment's connected plugins, and their suggestions for a thread's
+ * composer query. Watching the sources keeps those plugins connected.
+ */
+export function createPluginCompletionAtoms<R, E>(
+  runtime: Atom.AtomRuntime<EnvironmentRegistry | R, E>,
+) {
+  return {
+    sources: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+      label: "environment-data:plugin-completions",
+      tag: WS_METHODS.subscribePluginCompletions,
+      idleTtlMs: 0,
+    }),
+    complete: createEnvironmentRpcQueryAtomFamily(runtime, {
+      label: "environment-data:plugin-completions:complete",
+      tag: WS_METHODS.pluginCompletionsComplete,
+      // A plugin's answers track data that changes (targets, tickets); keep them for a short burst
+      // of typing and backspacing only.
+      staleTimeMs: 30_000,
+      idleTtlMs: 30_000,
     }),
   };
 }
@@ -123,14 +149,15 @@ export function matchPluginLink(
 }
 
 /**
- * What plugin link patterns see for a chat href: an http(s) URL as written, or a file link's
- * absolute path, resolved against the workspace when relative. Anything else is never claimed.
+ * What plugin link patterns see for a chat href: an http(s) URL or a plugin's own reference
+ * (`bullseye://…`) as written, or a file link's absolute path, resolved against the workspace when
+ * relative. Anything else is never claimed.
  */
 export function pluginLinkTarget(
   href: string,
   workspaceRoot: string | null | undefined,
 ): string | undefined {
-  if (/^https?:\/\//i.test(href)) return href;
+  if (/^https?:\/\//i.test(href) || isPluginReferenceUrl(href)) return href;
   const file = parseMarkdownFileLink(href);
   if (file === null) return undefined;
   const path = isAbsolutePath(file.path)

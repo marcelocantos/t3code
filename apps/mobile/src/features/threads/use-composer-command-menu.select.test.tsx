@@ -14,6 +14,9 @@ vi.mock("../../state/use-composer-drafts", () => ({
   useComposerDraftSelection: () => null,
 }));
 vi.mock("../../lib/uuid", () => ({ uuidv4: () => "context-id" }));
+vi.mock("../plugins/usePluginCompletions", () => ({
+  usePluginCompletions: () => ({ completions: null, isPending: false }),
+}));
 vi.mock("../../state/server", () => ({
   serverEnvironment: {
     providersValueAtom: vi.fn(),

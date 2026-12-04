@@ -22,7 +22,7 @@ import {
   AuthOrchestrationOperateScope,
   SOURCE_CONTROL_MEDIA_ASSET,
 } from "@t3tools/contracts";
-import { chatMarkdownImageSource } from "@t3tools/shared/markdownHast";
+import { chatMarkdownImageSource, parsePluginReferenceHref } from "@t3tools/shared/markdownHast";
 import { useAtomValue } from "@effect/atom-react";
 import {
   COMPOSER_CONTEXT_CLIPBOARD_MIME,
@@ -222,7 +222,12 @@ import {
   markdownImageCopy,
 } from "./chat/ChatMarkdownMedia";
 import { MarkdownExternalLinkContent } from "./chat/MarkdownExternalLink";
-import { PluginFileLink, PluginLinkHover, usePluginLinkTakeover } from "./plugins/PluginLinkHover";
+import {
+  PluginFileLink,
+  PluginLinkHover,
+  PluginReferenceLink,
+  usePluginLinkTakeover,
+} from "./plugins/PluginLinkHover";
 import { MarkdownFileLink } from "./chat/MarkdownFileLink";
 import { canUseMarkdownFileShellActions } from "./chat/MarkdownFileLink.logic";
 import { handleMarkdownFragmentClick } from "./chat/markdownFragments";
@@ -450,6 +455,8 @@ function markdownUrlTransform(href: string) {
   if (isWindowsDrivePathHref(href)) return href;
   if (isLocalEditorFileHref(href)) return href;
   if (parseMarkdownSandboxFileLink(href)) return href;
+  // Kept for the anchor renderer, which shows a plugin's card or plain text; never navigable.
+  if (parsePluginReferenceHref(href)) return href;
   return rewriteMarkdownFileUriHref(href) ?? safeUrl(href);
 }
 
@@ -1351,6 +1358,18 @@ const CHAT_MARKDOWN_COMPONENTS = {
         renderContextReference({ ...contextReference, label, leading, trailing })
       ) : (
         <span>{label}</span>
+      );
+    }
+    const pluginReference = writtenHref ? parsePluginReferenceHref(writtenHref) : null;
+    if (pluginReference) {
+      return (
+        <PluginReferenceLink
+          environmentId={environmentId}
+          url={pluginReference}
+          local={canUseShellActions}
+        >
+          {children}
+        </PluginReferenceLink>
       );
     }
     const normalizedHref = href ? normalizeMarkdownLinkHrefKey(href) : "";

@@ -13,6 +13,9 @@ vi.mock("../../state/use-composer-drafts", () => ({
   useComposerDraftSelection: vi.fn(),
 }));
 vi.mock("../../lib/uuid", () => ({ uuidv4: () => "context-id" }));
+vi.mock("../plugins/usePluginCompletions", () => ({
+  usePluginCompletions: () => ({ completions: null, isPending: false }),
+}));
 vi.mock("../../state/server", () => ({
   serverEnvironment: {
     providersValueAtom: vi.fn(),
@@ -86,6 +89,24 @@ describe("mobile slash commands", () => {
         item,
       }),
     ).toEqual({ text: "/plan ", cursor: 6 });
+  });
+
+  it("inserts a plugin suggestion's reference in place of the query", () => {
+    const url = "bullseye://github.com/acme/repo#T10";
+    expect(
+      resolveComposerCommandSelection({
+        draftMessage: "See @T1",
+        trigger: { rangeStart: 4, rangeEnd: 7 },
+        item: {
+          id: "plugin:bullseye:target:T10",
+          type: "plugin",
+          sourceLabel: "Targets",
+          insert: { link: { url, text: "🎯T10" } },
+          label: "🎯T10",
+          description: "Upgrade DMG",
+        },
+      }),
+    ).toEqual({ text: `See [🎯T10](${url}) `, cursor: 4 + `[🎯T10](${url}) `.length });
   });
 
   it("offers T3's /clear in place of the provider's, only at the message start", () => {

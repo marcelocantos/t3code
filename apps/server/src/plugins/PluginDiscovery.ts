@@ -16,6 +16,7 @@ import {
   PanelPluginConfig,
   PluginDiscoveryActionError,
   PluginLinkPatterns,
+  PluginCompletionSources,
   PluginPanelScopes,
   type PluginPanelScope,
   type PluginDiscoveryActionInput,
@@ -51,6 +52,8 @@ const Decision = Schema.Struct({
   approvedScopes: Schema.optional(PluginPanelScopes),
   /** Link prefixes the endpoint's probe last declared; the `links` scope gates them, not consent. */
   links: Schema.optional(PluginLinkPatterns),
+  /** Completion sources the probe last declared; the `completions` scope gates them. */
+  completions: Schema.optional(PluginCompletionSources),
 });
 type Decision = typeof Decision.Type;
 const DecisionFile = Schema.Struct({
@@ -151,6 +154,7 @@ function effectiveConfigs(state: State): EffectivePluginConfigs {
       connection: { kind: "server", baseUrl: decision.baseUrl },
       ...(decision.scopes ? { scopes: decision.scopes } : {}),
       ...(decision.links ? { links: decision.links } : {}),
+      ...(decision.completions ? { completions: decision.completions } : {}),
     });
   }
   return { configs: [...state.manual.configs, ...discovered], error: state.manual.error };
@@ -193,15 +197,20 @@ function withLiveScopes(
     if (!live) return decision;
     const approved = decision.approvedScopes ?? decision.scopes ?? DEFAULT_SCOPES;
     const scopes = (live.scopes ?? DEFAULT_SCOPES).filter((scope) => approved.includes(scope));
-    if (sameJson(scopes, decision.scopes ?? DEFAULT_SCOPES) && sameJson(live.links, decision.links))
+    if (
+      sameJson(scopes, decision.scopes ?? DEFAULT_SCOPES) &&
+      sameJson(live.links, decision.links) &&
+      sameJson(live.completions, decision.completions)
+    )
       return decision;
     changed = true;
-    const { links: _previous, ...rest } = decision;
+    const { links: _previous, completions: _previousCompletions, ...rest } = decision;
     return {
       ...rest,
       scopes,
       approvedScopes: approved,
       ...(live.links ? { links: live.links } : {}),
+      ...(live.completions ? { completions: live.completions } : {}),
     };
   });
   return changed ? next : undefined;
@@ -362,6 +371,7 @@ const makeWith = Effect.fn("PluginDiscovery.make")(function* (manifestDirectory:
               if (!live && !remembered) return yield* fail("not-available");
               const scopes = live ? live.scopes : existing?.scopes;
               const links = live ? live.links : existing?.links;
+              const completions = live ? live.completions : existing?.completions;
               next = replace({
                 id: input.id,
                 name: live?.name ?? existing?.name ?? input.id,
@@ -369,6 +379,7 @@ const makeWith = Effect.fn("PluginDiscovery.make")(function* (manifestDirectory:
                 baseUrl,
                 ...(scopes ? { scopes, approvedScopes: scopes } : {}),
                 ...(links ? { links } : {}),
+                ...(completions ? { completions } : {}),
               });
               break;
             }

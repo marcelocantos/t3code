@@ -35,6 +35,10 @@
       "types": "./src/savedViews.ts",
       "default": "./src/savedViews.ts"
     },
+    "./composerPluginCompletions": {
+      "types": "./src/composerPluginCompletions.ts",
+      "default": "./src/composerPluginCompletions.ts"
+    },
     "./composerThreadItems": {
       "types": "./src/composerThreadItems.ts",
       "default": "./src/composerThreadItems.ts"

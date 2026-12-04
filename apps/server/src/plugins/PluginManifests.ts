@@ -3,9 +3,11 @@ import * as NodeFS from "node:fs";
 import * as NodeHttp from "node:http";
 import * as NodePath from "node:path";
 import {
+  PluginCompletionSource,
   PluginIdentity,
   PluginLinkPattern,
   PluginPanelScope,
+  type PluginCompletionSource as PluginCompletionSourceType,
   type PluginLinkPattern as PluginLinkPatternType,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
@@ -23,6 +25,7 @@ const MAX_MANIFEST_BYTES = 4 * 1024;
 // Room for 16 link prefixes of up to 2 KiB each.
 const MAX_PROBE_BYTES = 48 * 1024;
 const MAX_LINKS = 16;
+const MAX_COMPLETIONS = 8;
 const PROBE_TIMEOUT_MS = 2_000;
 const PROBE_CONCURRENCY = 4;
 const MANIFEST_SUFFIX = ".json";
@@ -47,10 +50,14 @@ const ProbeResponse = Schema.Struct({
   scopes: Schema.optional(Schema.Array(Schema.String).check(Schema.isMaxLength(8))),
   // Checked one by one, so one malformed prefix drops only itself.
   links: Schema.optional(Schema.Array(Schema.Unknown).check(Schema.isMaxLength(MAX_LINKS))),
+  completions: Schema.optional(
+    Schema.Array(Schema.Unknown).check(Schema.isMaxLength(MAX_COMPLETIONS)),
+  ),
 });
 const isPluginIdentity = Schema.is(PluginIdentity);
 const isPluginPanelScope = Schema.is(PluginPanelScope);
 const isPluginLinkPattern = Schema.is(PluginLinkPattern);
+const isPluginCompletionSource = Schema.is(PluginCompletionSource);
 const decodeManifest = Schema.decodeUnknownOption(Schema.fromJsonString(Manifest));
 const decodeProbe = Schema.decodeUnknownOption(Schema.fromJsonString(ProbeResponse));
 
@@ -64,6 +71,8 @@ export interface PluginCandidate {
   readonly scopes?: ReadonlyArray<PluginPanelScope>;
   /** Link prefixes the probe declared, effective only with the `links` scope. */
   readonly links?: ReadonlyArray<PluginLinkPatternType>;
+  /** Completion sources the probe declared, effective only with the `completions` scope. */
+  readonly completions?: ReadonlyArray<PluginCompletionSourceType>;
 }
 
 /**
@@ -213,10 +222,15 @@ function probePlugin(candidate: PluginCandidate): Promise<PluginCandidate | unde
             const scopes = declared && [...new Set(declared.filter(isPluginPanelScope))];
             const links = body.value.links?.filter(isPluginLinkPattern);
             const linkIds = new Set(links?.map((link) => link.id));
+            const completions = body.value.completions?.filter(isPluginCompletionSource);
+            const completionIds = new Set(completions?.map((source) => source.id));
             settle({
               ...candidate,
               ...(scopes ? { scopes } : {}),
               ...(links && links.length > 0 && linkIds.size === links.length ? { links } : {}),
+              ...(completions && completions.length > 0 && completionIds.size === completions.length
+                ? { completions }
+                : {}),
             });
           });
           response.on("error", () => settle(undefined));

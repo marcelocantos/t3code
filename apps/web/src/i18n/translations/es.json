@@ -4938,6 +4938,7 @@
   "f78d0be9dbf90eab": "Ejecutar comando del proveedor",
   "d4a41672458638b7": "Skill de {scope}",
   "ea4a21a729045dd9": "Ejecutar skill del proveedor",
+  "1802217bd5c7bd27": "No hay sugerencias que coincidan.",
   "e5dadf75ce39439d": "Las pull requests no están disponibles para este proyecto.",
   "070d53fb250e2e10": "No se pudieron leer las pull requests de este proyecto.",
   "49ff70bd86ad6554": "Ninguna pull request coincide con {query}.",

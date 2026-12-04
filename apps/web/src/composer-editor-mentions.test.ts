@@ -234,3 +234,35 @@ describe("selectionTouchesMentionBoundary", () => {
     ).toBe(true);
   });
 });
+
+describe("plugin references", () => {
+  it("splits a link in a plugin scheme into its own chip segment", () => {
+    const source = "[🎯T10 \\[x\\]](bullseye://github.com/acme/repo#T10)";
+    expect(splitPromptIntoComposerSegments(`see ${source} now`)).toEqual([
+      { type: "text", text: "see " },
+      {
+        type: "plugin-reference",
+        url: "bullseye://github.com/acme/repo#T10",
+        label: "🎯T10 [x]",
+        source,
+      },
+      { type: "text", text: " now" },
+    ]);
+  });
+
+  it("leaves web links, reserved schemes and drive letters as text", () => {
+    for (const prompt of [
+      "[a](https://example.com/a)",
+      "[a](javascript:alert)",
+      "[a](sandbox:/tmp/a)",
+      "[a](c://x)",
+      "[a](notes:draft.md)",
+    ]) {
+      expect(
+        splitPromptIntoComposerSegments(prompt).some(
+          (segment) => segment.type === "plugin-reference",
+        ),
+      ).toBe(false);
+    }
+  });
+});

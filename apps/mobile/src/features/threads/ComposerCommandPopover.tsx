@@ -5,6 +5,7 @@ import {
 import type {
   EnvironmentId,
   EnvironmentMachineKind,
+  PluginCompletionInsert,
   PullRequestContextMetadata,
   ScopedThreadRef,
   ServerProviderSkill,
@@ -84,6 +85,15 @@ export type ComposerCommandItem =
       readonly option: ModelOption;
       readonly label: string;
       readonly description: string;
+    }
+  | {
+      readonly id: string;
+      readonly type: "plugin";
+      /** The plugin source that suggested it. */
+      readonly sourceLabel: string;
+      readonly insert: PluginCompletionInsert;
+      readonly label: string;
+      readonly description: string;
     };
 
 interface ComposerCommandPopoverProps {
@@ -137,6 +147,8 @@ function itemIcon(item: ComposerCommandItem): AppSymbolName | null {
       return "text.bubble";
     case "environment":
       return ENVIRONMENT_MACHINE_SYMBOLS[item.machine];
+    case "plugin":
+      return "square.grid.2x2";
   }
 }
 
@@ -237,6 +249,11 @@ const CommandRow = memo(function CommandRow(props: {
       {props.item.description ? (
         <Text className="min-w-0 flex-1 text-xs text-foreground-muted" numberOfLines={1}>
           {props.item.description}
+        </Text>
+      ) : null}
+      {props.item.type === "plugin" ? (
+        <Text className="shrink-0 text-3xs text-foreground-tertiary" numberOfLines={1}>
+          {props.item.sourceLabel}
         </Text>
       ) : null}
     </Pressable>

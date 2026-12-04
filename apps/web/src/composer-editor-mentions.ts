@@ -1,5 +1,5 @@
 import { collectComposerModelMentions } from "@t3tools/client-runtime/composer-model-mentions";
-import type { AssistantCitation } from "@t3tools/contracts";
+import { isPluginReferenceUrl, type AssistantCitation } from "@t3tools/contracts";
 import { collectAssistantCitations } from "@t3tools/shared/assistantCitations";
 import { collectComposerContextReferences } from "@t3tools/shared/composerContextReferences";
 import {
@@ -41,7 +41,41 @@ export type ComposerPromptSegment =
       contextId: string;
       label: string;
       source: string;
+    }
+  | {
+      /** `[label](scheme:…)` in a scheme a plugin can own, such as a Bullseye target. */
+      type: "plugin-reference";
+      url: string;
+      label: string;
+      source: string;
     };
+
+const MARKDOWN_LINK_PATTERN = /\[((?:\\.|[^\]\\\n])+)\]\(([^()\s]+)\)/g;
+
+function collectPluginReferences(text: string) {
+  const references: Array<{
+    type: "plugin-reference";
+    url: string;
+    label: string;
+    source: string;
+    start: number;
+    end: number;
+  }> = [];
+  for (const match of text.matchAll(MARKDOWN_LINK_PATTERN)) {
+    const url = match[2]!;
+    if (!isPluginReferenceUrl(url)) continue;
+    const start = match.index;
+    references.push({
+      type: "plugin-reference",
+      url,
+      label: match[1]!.replace(/\\(.)/g, "$1"),
+      source: match[0],
+      start,
+      end: start + match[0].length,
+    });
+  }
+  return references;
+}
 
 function rangeIncludesIndex(start: number, end: number, index: number): boolean {
   return start <= index && index < end;
@@ -107,12 +141,15 @@ export function collectComposerPromptInlineTokens(text: string) {
       : [...inlineTokens, ...models].sort((left, right) => left.start - right.start);
   const citations = collectAssistantCitations(text);
   const references = collectComposerContextReferences(text);
-  if (citations.length === 0 && references.length === 0) return tokens;
+  const pluginReferences = collectPluginReferences(text);
+  if (citations.length === 0 && references.length === 0 && pluginReferences.length === 0)
+    return tokens;
 
   // An unfinished @ mention can otherwise consume the start of a link label.
   const links = [
     ...citations.map((match) => ({ ...match, type: "citation" as const })),
     ...references.map((match) => ({ ...match, type: "context-reference" as const })),
+    ...pluginReferences,
   ];
   return [
     ...tokens.filter(
@@ -146,6 +183,13 @@ function splitPromptTextIntoComposerSegments(text: string): ComposerPromptSegmen
         type: "context-reference",
         kind: match.kind,
         contextId: match.contextId,
+        label: match.label,
+        source: match.source,
+      });
+    } else if (match.type === "plugin-reference") {
+      segments.push({
+        type: "plugin-reference",
+        url: match.url,
         label: match.label,
         source: match.source,
       });

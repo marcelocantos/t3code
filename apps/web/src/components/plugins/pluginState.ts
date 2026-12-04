@@ -2,6 +2,7 @@ import {
   createEnvironmentPanelPluginAtoms,
   createPanelPluginAtoms,
   createPanelPluginCommands,
+  createPluginCompletionAtoms,
   createPluginLinkAtoms,
 } from "@t3tools/client-runtime/state/panelPlugins";
 import { createPluginDiscoveryAtoms } from "@t3tools/client-runtime/state/pluginDiscovery";
@@ -13,6 +14,7 @@ export const environmentPluginPanels = createEnvironmentPanelPluginAtoms(connect
 export const pluginPanelCommands = createPanelPluginCommands(connectionAtomRuntime);
 export const pluginDiscovery = createPluginDiscoveryAtoms(connectionAtomRuntime);
 export const pluginLinks = createPluginLinkAtoms(connectionAtomRuntime);
+export const pluginCompletions = createPluginCompletionAtoms(connectionAtomRuntime);
 
 /**
  * A small JSON value in local storage. Storage can be missing or refuse writes (private windows,
