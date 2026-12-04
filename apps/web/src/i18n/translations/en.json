@@ -4940,6 +4940,7 @@
   "f78d0be9dbf90eab": "Run provider command",
   "d4a41672458638b7": "{scope} skill",
   "ea4a21a729045dd9": "Run provider skill",
+  "1802217bd5c7bd27": "No matching suggestions.",
   "e5dadf75ce39439d": "Pull requests are not available for this project.",
   "070d53fb250e2e10": "Pull requests could not be read for this project.",
   "49ff70bd86ad6554": "No pull request matches {query}.",

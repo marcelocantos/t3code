@@ -4944,6 +4944,7 @@
   "f78d0be9dbf90eab": "运行提供方命令",
   "d4a41672458638b7": "{scope} 技能",
   "ea4a21a729045dd9": "运行提供方技能",
+  "1802217bd5c7bd27": "没有匹配的建议。",
   "e5dadf75ce39439d": "这个项目无法使用 pull request。",
   "070d53fb250e2e10": "无法读取这个项目的 pull request。",
   "49ff70bd86ad6554": "没有匹配 {query} 的 pull request。",

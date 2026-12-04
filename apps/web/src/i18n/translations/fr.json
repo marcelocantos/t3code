@@ -4939,6 +4939,7 @@
   "f78d0be9dbf90eab": "Exécuter une commande du fournisseur",
   "d4a41672458638b7": "Skill {scope}",
   "ea4a21a729045dd9": "Exécuter un skill du fournisseur",
+  "1802217bd5c7bd27": "Aucune suggestion correspondante.",
   "e5dadf75ce39439d": "Les pull requests ne sont pas disponibles pour ce projet.",
   "070d53fb250e2e10": "Impossible de lire les pull requests de ce projet.",
   "49ff70bd86ad6554": "Aucune pull request ne correspond à {query}.",
