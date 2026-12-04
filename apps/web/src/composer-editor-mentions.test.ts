@@ -237,12 +237,12 @@ describe("selectionTouchesMentionBoundary", () => {
 
 describe("plugin references", () => {
   it("splits a link in a plugin scheme into its own chip segment", () => {
-    const source = "[🎯T10 \\[x\\]](bullseye:github.com/acme/repo#T10)";
+    const source = "[🎯T10 \\[x\\]](bullseye://github.com/acme/repo#T10)";
     expect(splitPromptIntoComposerSegments(`see ${source} now`)).toEqual([
       { type: "text", text: "see " },
       {
         type: "plugin-reference",
-        url: "bullseye:github.com/acme/repo#T10",
+        url: "bullseye://github.com/acme/repo#T10",
         label: "🎯T10 [x]",
         source,
       },
@@ -255,7 +255,8 @@ describe("plugin references", () => {
       "[a](https://example.com/a)",
       "[a](javascript:alert)",
       "[a](sandbox:/tmp/a)",
-      "[a](c:x)",
+      "[a](c://x)",
+      "[a](notes:draft.md)",
     ]) {
       expect(
         splitPromptIntoComposerSegments(prompt).some(

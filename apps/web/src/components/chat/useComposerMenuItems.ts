@@ -84,6 +84,7 @@ export function useComposerMenuItems({
   linkedEnvironments,
   gitCwd,
   activeThreadId,
+  activeProjectId,
   pullRequestProjectId,
   pullRequestRepository,
   threadPullRequests,
@@ -104,6 +105,7 @@ export function useComposerMenuItems({
   readonly linkedEnvironments: ReadonlyMap<EnvironmentId, string>;
   readonly gitCwd: string | null;
   readonly activeThreadId: ThreadId | null;
+  readonly activeProjectId: ProjectId | null;
   readonly pullRequestProjectId: ProjectId | null;
   readonly pullRequestRepository: string | null;
   readonly threadPullRequests: ReadonlyArray<ThreadPullRequestLink> | undefined;
@@ -189,6 +191,7 @@ export function useComposerMenuItems({
   const plugin = usePluginCompletions({
     environmentId,
     threadId: activeThreadId,
+    projectId: activeProjectId,
     trigger: pluginTrigger,
     query: pluginTrigger === null ? "" : (composerTrigger?.query ?? ""),
   });

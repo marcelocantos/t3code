@@ -1,6 +1,7 @@
 // @effect-diagnostics globalDate:off - Plugin dates are local calendar days chosen in the UI, not instants.
 import {
   WS_METHODS,
+  isPluginReferenceUrl,
   pluginLinkMatches,
   pluginLinkStem,
   type PluginLink,
@@ -148,14 +149,15 @@ export function matchPluginLink(
 }
 
 /**
- * What plugin link patterns see for a chat href: an http(s) URL as written, or a file link's
- * absolute path, resolved against the workspace when relative. Anything else is never claimed.
+ * What plugin link patterns see for a chat href: an http(s) URL or a plugin's own reference
+ * (`bullseye://…`) as written, or a file link's absolute path, resolved against the workspace when
+ * relative. Anything else is never claimed.
  */
 export function pluginLinkTarget(
   href: string,
   workspaceRoot: string | null | undefined,
 ): string | undefined {
-  if (/^https?:\/\//i.test(href)) return href;
+  if (/^https?:\/\//i.test(href) || isPluginReferenceUrl(href)) return href;
   const file = parseMarkdownFileLink(href);
   if (file === null) return undefined;
   const path = isAbsolutePath(file.path)

@@ -351,7 +351,12 @@ link patterns in the probe answer or the `panel-plugins.json` entry:
 A pattern has either a `prefix` or a `glob`; a malformed one is ignored.
 
 - A `prefix` is an absolute `http` or `https` URL with a path (at most 2,048 characters), and
-  claims web links that start with it.
+  claims web links that start with it. It can instead name a scheme the plugin owns, such as
+  `bullseye://`, for references to things that have no web address (see
+  [Composer completions](#composer-completions)). The scheme must be written with `//`; `http`,
+  `https`, `file`, `mailto`, `sandbox`, `t3` and `t3-…` schemes cannot be claimed, and when two
+  plugins claim one scheme the first by id keeps it. A link in a scheme no connected plugin claims
+  shows as plain text, never as a link.
 - A `glob` (at most 512 characters) must match the whole target. `*` and `?` match within one
   `/`-separated segment, `**` matches across segments, and `{a,b}` matches either alternative.
   Everything else is literal. The target is the URL of a web link, or the absolute path of a file
@@ -454,6 +459,84 @@ A link pattern can also say what the link does and where it leads:
 
 Cards, hovers, resolution and activation requests carry the link as written (a file link as its
 absolute path), not the rewritten href.
+
+## Composer completions
+
+A plugin can suggest completions when the user types `@` or `#` in the composer, beside T3's own
+(files, threads, machines and models for `@`; pull requests for `#`). Declare the `completions`
+scope and up to 8 sources in the probe answer or the `panel-plugins.json` entry:
+
+```json
+{
+  "scopes": ["links", "completions"],
+  "links": [{ "id": "target", "prefix": "bullseye://", "click": "card" }],
+  "completions": [
+    {
+      "id": "target",
+      "trigger": "@",
+      "label": "Targets",
+      "prefix": "target",
+      "match": "^[Tt]\\d[\\d.]*$"
+    }
+  ]
+}
+```
+
+- `trigger` is `@` or `#`.
+- `match` is the pattern of a query the source answers without a prefix, such as `@T10`. It must
+  start with `^`, compile as a JavaScript `u` regular expression, stay under 129 characters, and not
+  repeat a group that holds a quantifier; a source with a bad pattern is ignored. Write it to accept
+  a partly typed id (`@T`, `@T1`), since it is tested as the user types. Queries over 64 characters
+  are never sent.
+- `prefix` lets the user name the source: `@target:10` goes only to this source, as `10`, and the
+  menu shows only its suggestions. Use it for queries the pattern does not cover, such as searching
+  by name.
+
+T3 asks only sources whose pattern or prefix the query fits, after a short pause in typing, with
+the thread's workspace (for a draft thread, its project's):
+
+```json
+{
+  "type": "complete",
+  "requestId": "r6",
+  "scope": "thread",
+  "threadId": "thread-id",
+  "cwd": "/workspace",
+  "sourceId": "target",
+  "query": "T1"
+}
+```
+
+Answer within three seconds with up to 20 suggestions:
+
+```json
+{
+  "type": "result",
+  "requestId": "r6",
+  "ok": true,
+  "completions": {
+    "items": [
+      {
+        "id": "T10",
+        "label": "🎯T10",
+        "detail": "The installed app is T3 Code+ on the upgrade path",
+        "exact": true,
+        "insert": { "link": { "url": "bullseye://github.com/acme/repo#T10", "text": "🎯T10" } }
+      }
+    ]
+  }
+}
+```
+
+`detail` is the one-line description shown beside the label. A plugin's suggestions lead the menu,
+those marked `exact` first, at most five per source beside T3's own. `insert` says what choosing one
+writes: `{ "text": "…" }` writes the text, and `{ "link": { "url", "text" } }` writes a Markdown
+link. A link must be an `http(s)` URL or one in a scheme the same plugin claims; T3 drops any other
+suggestion. When the plugin also claims the link with a pattern, the reference is a chip in the web
+and desktop composer, a link in the sent message, and shows the plugin's card on hover, focus or
+click (on mobile, on tap), so a reference to something with no web address can still be looked at.
+The agent reads the link as written, so make its text and URL meaningful on their own. Card
+requests carry no workspace: put what the card needs, such as the repository, in the URL.
 
 ## Embedded web applications
 

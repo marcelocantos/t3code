@@ -518,8 +518,9 @@ it("keeps local editor file links but not other schemes through the shared Markd
     "cursor://file/Users/me/repo/file.md:3",
     "vscode://file/Users/me/repo/file.md:3:7",
     "vscode-insiders://file/Users/me/repo/file.md",
-    undefined,
-    undefined,
+    // Other `scheme://` links travel as plugin references: inert text unless a plugin claims them.
+    `t3-plugin-ref:${encodeURIComponent("foo://file/Users/me/repo/file.md")}`,
+    `t3-plugin-ref:${encodeURIComponent("zed://file/Users/me/repo/file.md")}`,
   ]);
 });
 

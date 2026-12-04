@@ -3,6 +3,7 @@ import {
   type EnvironmentId,
   type PluginCompletions,
   type PluginCompletionTrigger,
+  type ProjectId,
   type ThreadId,
 } from "@t3tools/contracts";
 import { useState } from "react";
@@ -20,6 +21,7 @@ const COMPLETION_DEBOUNCE_MS = 150;
 export function usePluginCompletions(input: {
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId | null;
+  readonly projectId: ProjectId | null;
   readonly trigger: PluginCompletionTrigger | null;
   readonly query: string;
 }): { readonly completions: PluginCompletions | null; readonly isPending: boolean } {
@@ -43,7 +45,12 @@ export function usePluginCompletions(input: {
     settled && input.threadId !== null && input.trigger !== null
       ? pluginCompletions.complete({
           environmentId: input.environmentId,
-          input: { threadId: input.threadId, trigger: input.trigger, query: input.query },
+          input: {
+            threadId: input.threadId,
+            ...(input.projectId === null ? {} : { projectId: input.projectId }),
+            trigger: input.trigger,
+            query: input.query,
+          },
         })
       : null,
   );

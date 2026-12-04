@@ -1244,6 +1244,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     linkedEnvironments,
     gitCwd,
     activeThreadId,
+    activeProjectId: props.activeProjectId,
     pullRequestProjectId,
     pullRequestRepository,
     threadPullRequests,

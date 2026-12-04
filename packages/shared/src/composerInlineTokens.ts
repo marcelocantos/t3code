@@ -1,3 +1,4 @@
+import { isPluginReferenceUrl } from "@t3tools/contracts";
 import { collectComposerContextReferences } from "./composerContextReferences.ts";
 import { composerFileLinkPath } from "./composerTrigger.ts";
 import { fileBasename } from "./path.ts";
@@ -207,5 +208,10 @@ export function composerFileLinksToPlainText(text: string): string {
     result += text.slice(cursor, token.start) + fileBasename(token.value);
     cursor = token.end;
   }
-  return result + text.slice(cursor);
+  // A plugin's reference (`[🎯T10](bullseye://…)`) reads as its label, as its chip shows it.
+  return (result + text.slice(cursor)).replace(
+    /\[((?:\\.|[^\]\\\n])+)\]\(([^()\s]+)\)/g,
+    (link, label: string, url: string) =>
+      isPluginReferenceUrl(url) ? label.replace(/\\(.)/g, "$1") : link,
+  );
 }

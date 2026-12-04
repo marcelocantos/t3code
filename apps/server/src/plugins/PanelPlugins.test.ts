@@ -99,13 +99,13 @@ const startPlugin = Effect.acquireRelease(
                     label: "T10",
                     detail: `in ${message.cwd} for ${message.query}`,
                     exact: true,
-                    insert: { link: { url: "ledger:acme/T10", text: "🎯T10" } },
+                    insert: { link: { url: "ledger://acme/T10", text: "🎯T10" } },
                   },
                   { id: "plain", label: "Plain", insert: { text: "plain" } },
                   {
                     id: "stolen",
                     label: "Stolen",
-                    insert: { link: { url: "other:acme/T10", text: "T10" } },
+                    insert: { link: { url: "other://acme/T10", text: "T10" } },
                   },
                   {
                     id: "script",
@@ -651,7 +651,7 @@ it.live(
             id: "ledger",
             connection: { kind: "server", baseUrl: `${plugin.origin}/plugins/ledger` },
             scopes: ["links", "completions"],
-            links: [{ id: "target", prefix: "ledger:", click: "card" }],
+            links: [{ id: "target", prefix: "ledger://", click: "card" }],
             completions,
           },
           {
@@ -747,8 +747,8 @@ it("gives a reference scheme to the first plugin that claims it", () => {
     links: [{ id: "ref", prefix }],
   });
   const links = PanelPlugins.publishedPluginLinks([
-    config("zeta", "ledger:"),
-    config("alpha", "ledger:other/"),
+    config("zeta", "ledger://"),
+    config("alpha", "ledger://other/"),
     config("beta", "https://beta.example/x/"),
   ]);
   assert.deepStrictEqual(

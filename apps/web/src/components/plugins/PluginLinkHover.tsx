@@ -85,7 +85,7 @@ export function PluginLinkHover(props: {
 }
 
 /**
- * A reference in a scheme a plugin owns, such as `bullseye:github.com/acme/repo#T10`. It never
+ * A reference in a scheme a plugin owns, such as `bullseye://github.com/acme/repo#T10`. It never
  * navigates: clicking shows the plugin's card, unless the plugin takes the click over. A reference
  * no connected plugin claims is plain text.
  */

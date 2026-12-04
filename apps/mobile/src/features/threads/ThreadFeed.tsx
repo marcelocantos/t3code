@@ -10,7 +10,11 @@ import { ListSection } from "../../components/ui/ListSection";
 import { collectMobileAssistantTextSelectors } from "../../lib/assistantCitationSelection";
 import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
-import { ASSISTANT_CITATION_MAX_TEXT_LENGTH, type AssistantCitation } from "@t3tools/contracts";
+import {
+  ASSISTANT_CITATION_MAX_TEXT_LENGTH,
+  isPluginReferenceUrl,
+  type AssistantCitation,
+} from "@t3tools/contracts";
 import { useOpenPullRequest } from "../../native/useOpenPullRequest";
 import { useWorkspaceSettledContentWidth } from "../layout/workspace-content-width";
 import { useVisibleSecondClock } from "./use-visible-second-clock";
@@ -3398,11 +3402,14 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
         onMarkdownLinkPress(target === claim.url ? href : target, false, reply, undefined, true);
       };
       // Touch has no hover, so a plugin link shows its card first unless the plugin says `open`.
-      if (claim.link.click === "activate")
+      // A plugin's own reference (`bullseye://…`) has nowhere to open, so it always shows the card.
+      const reference = isPluginReferenceUrl(claim.url);
+      if (claim.link.click === "activate" && !reference)
         void pluginLinkTakeover.activate(claim.link, claim.url).then((handled) => {
           if (!handled) open();
         });
-      else if (claim.link.click !== "open" && claim.link.card !== false) setPluginLinkCard(claim);
+      else if ((reference || claim.link.click !== "open") && claim.link.card !== false)
+        setPluginLinkCard(claim);
       else open();
       return;
     }

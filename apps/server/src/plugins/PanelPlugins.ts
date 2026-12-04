@@ -21,6 +21,7 @@ import {
   type PluginLinkActivation,
   pluginLinkMatches,
   pluginLinkScheme,
+  isPluginReferenceUrl,
   type PluginLinkCard,
   type PluginLinkCardInput,
   type PluginLinkResolution,
@@ -32,6 +33,7 @@ import {
   type PluginSurface,
   type SubscribeEnvironmentPluginPanelsInput,
   type SubscribePluginPanelsInput,
+  type ProjectId,
   type ThreadId,
 } from "@t3tools/contracts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
@@ -126,7 +128,7 @@ function acceptedCompletions(
       if (!("link" in item.insert)) return true;
       const url = item.insert.link.url;
       if (/^https?:\/\/[^\s/?#]+/i.test(url) && !/\s/.test(url)) return true;
-      const scheme = /^([a-z][a-z0-9+.-]*):\S+$/.exec(url)?.[1];
+      const scheme = isPluginReferenceUrl(url) ? pluginLinkScheme(url) : undefined;
       return scheme !== undefined && ownSchemes.has(scheme);
     }),
   };
@@ -227,6 +229,17 @@ const make = Effect.gen(function* () {
     if (!thread) return undefined;
     const project = yield* projects.getById(thread.projectId);
     const cwd = thread.worktreePath ?? Option.getOrUndefined(project)?.workspaceRoot;
+    return cwd ? ({ scope: "thread", threadId, cwd } as const) : undefined;
+  });
+
+  /** A draft has no thread on the server yet; its project's workspace stands in. */
+  const draftThread = Effect.fn("PanelPlugins.draftThread")(function* (
+    threadId: ThreadId,
+    projectId: ProjectId | undefined,
+  ) {
+    if (projectId === undefined) return undefined;
+    const project = yield* projects.getById(projectId).pipe(Effect.orElseSucceed(Option.none));
+    const cwd = Option.getOrUndefined(project)?.workspaceRoot;
     return cwd ? ({ scope: "thread", threadId, cwd } as const) : undefined;
   });
 
@@ -543,9 +556,9 @@ const make = Effect.gen(function* () {
       );
       const { narrowed, targets } = pluginCompletionTargets(sources, input.trigger, input.query);
       if (targets.length === 0) return { narrowed, groups: [] };
-      const thread = yield* resolveThread(input.threadId).pipe(
-        Effect.orElseSucceed(() => undefined),
-      );
+      const thread =
+        (yield* resolveThread(input.threadId).pipe(Effect.orElseSucceed(() => undefined))) ??
+        (yield* draftThread(input.threadId, input.projectId));
       if (!thread) return { narrowed, groups: [] };
       const groups = yield* Effect.forEach(
         targets,

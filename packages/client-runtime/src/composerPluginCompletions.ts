@@ -14,9 +14,9 @@ export interface PluginCompletionChoice {
 }
 
 /**
- * The menu for a query plugins also answered. Suggestions a plugin marks `exact` lead, built-in
- * ones follow, then the plugins' other suggestions. A query that named a source with `prefix:`
- * shows only that source's suggestions.
+ * The menu for a query plugins also answered. A plugin only sees a query its pattern accepts, so
+ * its suggestions lead: those it marks `exact` first, then up to a few more per source, then the
+ * built-in ones. A query that named a source with `prefix:` shows only that source's suggestions.
  */
 export function withPluginCompletions<T>(
   builtIns: ReadonlyArray<T>,
@@ -32,8 +32,8 @@ export function withPluginCompletions<T>(
   if (completions.narrowed) return choices.map(toItem);
   return [
     ...choices.filter((choice) => choice.item.exact === true).map(toItem),
-    ...builtIns,
     ...choices.filter((choice) => choice.item.exact !== true).map(toItem),
+    ...builtIns,
   ];
 }
 

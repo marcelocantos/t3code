@@ -1,5 +1,5 @@
 import * as Schema from "effect/Schema";
-import { ThreadId } from "./baseSchemas.ts";
+import { ProjectId, ThreadId } from "./baseSchemas.ts";
 
 const Label = Schema.String.check(Schema.isMaxLength(4096));
 const ShortLabel = Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(128));
@@ -33,11 +33,11 @@ const RESERVED_LINK_SCHEMES = new Set([
 ]);
 
 /**
- * The scheme of a plugin's own references, as in `bullseye:`; undefined for anything else. One
- * letter is a Windows drive (`C:`), never a scheme.
+ * The scheme of a plugin's own references, as in `bullseye://`; undefined for anything else. The
+ * `//` keeps names such as `notes:draft.md` and Windows drives (`C:\\`) from reading as schemes.
  */
 export const pluginLinkScheme = (prefix: string): string | undefined => {
-  const match = /^([a-z][a-z0-9+.-]{1,31}):/.exec(prefix);
+  const match = /^([a-z][a-z0-9+.-]{1,31}):\/\//.exec(prefix);
   // T3's own links use `t3-…` schemes (`t3-citation:`, `t3-thread:`).
   return match && !RESERVED_LINK_SCHEMES.has(match[1]!) && !/^t3[-+.]/.test(match[1]!)
     ? match[1]
@@ -46,11 +46,11 @@ export const pluginLinkScheme = (prefix: string): string | undefined => {
 
 /** A link in a scheme a plugin could own: it names something only that plugin can show. */
 export const isPluginReferenceUrl = (url: string): boolean =>
-  /^\S+$/.test(url) && pluginLinkScheme(url) !== undefined && !url.endsWith(":");
+  /^\S+$/.test(url) && pluginLinkScheme(url) !== undefined && !url.endsWith("://");
 
 /**
  * An absolute http(s) URL prefix with a path, so `https://a.example` cannot match `a.example.evil`,
- * or the start of a reference in a scheme the plugin owns, such as `bullseye:`.
+ * or the start of a reference in a scheme the plugin owns, such as `bullseye://`.
  */
 export const PluginLinkPrefix = Schema.String.check(
   Schema.isMaxLength(2048),
@@ -513,6 +513,8 @@ export const PluginCompletionSourcesState = Schema.Array(PluginCompletionSourceS
 
 export const PluginCompletionInput = Schema.Struct({
   threadId: ThreadId,
+  /** The thread's project, for a draft the server does not know yet. */
+  projectId: Schema.optional(ProjectId),
   trigger: PluginCompletionTrigger,
   /** Room for a `prefix:` before the longest query a source sees. */
   query: Schema.String.check(Schema.isMaxLength(PLUGIN_COMPLETION_QUERY_MAX_CHARS + 25)),

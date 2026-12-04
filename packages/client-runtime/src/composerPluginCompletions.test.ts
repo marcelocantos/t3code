@@ -17,7 +17,7 @@ const group = (label: string, ids: ReadonlyArray<string>, exact: ReadonlyArray<s
 describe("withPluginCompletions", () => {
   const label = ({ item }: { item: { id: string } }) => item.id;
 
-  it("puts exact suggestions first and caps other plugin suggestions after built-ins", () => {
+  it("puts plugin suggestions first, exact ones leading, capped per source", () => {
     const items = withPluginCompletions(
       ["file-a", "file-b"],
       {
@@ -26,7 +26,7 @@ describe("withPluginCompletions", () => {
       },
       label,
     );
-    expect(items).toEqual(["T1", "file-a", "file-b", "T10", "T11", "T12", "T13"]);
+    expect(items).toEqual(["T1", "T10", "T11", "T12", "T13", "file-a", "file-b"]);
   });
 
   it("shows only plugin suggestions, uncapped, for a narrowed query", () => {
@@ -43,9 +43,9 @@ describe("pluginCompletionInsertText", () => {
     expect(pluginCompletionInsertText({ text: "pain.001" })).toBe("pain.001");
     expect(
       pluginCompletionInsertText({
-        link: { url: "bullseye:github.com/acme/repo#T10", text: "🎯T10" },
+        link: { url: "bullseye://github.com/acme/repo#T10", text: "🎯T10" },
       }),
-    ).toBe("[🎯T10](bullseye:github.com/acme/repo#T10)");
+    ).toBe("[🎯T10](bullseye://github.com/acme/repo#T10)");
     expect(
       pluginCompletionInsertText({ link: { url: "https://x.example/a(b)", text: "a [b]" } }),
     ).toBe("[a \\[b\\]](https://x.example/a%28b%29)");

@@ -13,8 +13,8 @@ describe("PluginLinkPrefix", () => {
 
   it("accepts web prefixes with a path and schemes a plugin can own", () => {
     expect(valid("https://viewer.example/msg/")).toBe(true);
-    expect(valid("bullseye:")).toBe(true);
-    expect(valid("bullseye:github.com/acme/")).toBe(true);
+    expect(valid("bullseye://")).toBe(true);
+    expect(valid("bullseye://github.com/acme/")).toBe(true);
   });
 
   it("refuses bare hosts, reserved schemes and whitespace", () => {
@@ -30,8 +30,10 @@ describe("PluginLinkPrefix", () => {
     ]) {
       expect(valid(scheme)).toBe(false);
     }
-    expect(valid("bullseye: T10")).toBe(false);
-    expect(pluginLinkScheme("Bullseye:")).toBeUndefined();
+    expect(valid("bullseye:// T10")).toBe(false);
+    expect(valid("bullseye:")).toBe(false);
+    expect(valid("notes:draft.md")).toBe(false);
+    expect(pluginLinkScheme("Bullseye://")).toBeUndefined();
   });
 });
 
@@ -88,6 +90,6 @@ describe("pluginCompletionTargets", () => {
   it("narrows to a named source and strips its prefix", () => {
     expect(targetsFor("@", "target:10")).toEqual([true, ["target:10"]]);
     expect(targetsFor("@", "target:")).toEqual([true, ["target:"]]);
-    expect(targetsFor("@", "other:10")).toEqual([false, []]);
+    expect(targetsFor("@", "other://10")).toEqual([false, []]);
   });
 });

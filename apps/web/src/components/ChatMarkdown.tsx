@@ -20,10 +20,9 @@ import { usePullRequestLinking } from "~/hooks/usePullRequestLinking";
 import {
   AuthFilesystemReadScope,
   AuthOrchestrationOperateScope,
-  isPluginReferenceUrl,
   SOURCE_CONTROL_MEDIA_ASSET,
 } from "@t3tools/contracts";
-import { chatMarkdownImageSource } from "@t3tools/shared/markdownHast";
+import { chatMarkdownImageSource, parsePluginReferenceHref } from "@t3tools/shared/markdownHast";
 import { useAtomValue } from "@effect/atom-react";
 import {
   COMPOSER_CONTEXT_CLIPBOARD_MIME,
@@ -457,7 +456,7 @@ function markdownUrlTransform(href: string) {
   if (isLocalEditorFileHref(href)) return href;
   if (parseMarkdownSandboxFileLink(href)) return href;
   // Kept for the anchor renderer, which shows a plugin's card or plain text; never navigable.
-  if (isPluginReferenceUrl(href)) return href;
+  if (parsePluginReferenceHref(href)) return href;
   return rewriteMarkdownFileUriHref(href) ?? safeUrl(href);
 }
 
@@ -1361,11 +1360,12 @@ const CHAT_MARKDOWN_COMPONENTS = {
         <span>{label}</span>
       );
     }
-    if (writtenHref && isPluginReferenceUrl(writtenHref) && !isLocalEditorFileHref(writtenHref)) {
+    const pluginReference = writtenHref ? parsePluginReferenceHref(writtenHref) : null;
+    if (pluginReference) {
       return (
         <PluginReferenceLink
           environmentId={environmentId}
-          url={writtenHref}
+          url={pluginReference}
           local={canUseShellActions}
         >
           {children}
