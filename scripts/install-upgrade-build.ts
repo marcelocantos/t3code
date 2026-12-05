@@ -1,18 +1,20 @@
 // @effect-diagnostics nodeBuiltinImport:off globalConsole:off globalTimers:off globalDate:off globalFetch:off extendsNativeError:off
-// Installs an upgrade-mode DMG (T3CODE_PLUGIN_BUILD=upgrade) over the official app, so that a
-// failed install always leaves a working app and data to go back to:
+// Installs a T3 Code+ DMG (T3CODE_PLUGIN_BUILD=1) over the installed app, so that a failed
+// install always leaves a working app and data to go back to:
 //
-//   1. refuses anything that is not an upgrade build newer than the installed one,
+//   1. refuses anything that is not a com.t3tools.t3code build newer than the installed one,
 //   2. copies the app next to the installed one and checks the copy as Gatekeeper will,
 //   3. quits the running app and waits for it, because replacing a running bundle breaks both,
 //   4. moves the old app (never to the Bin) and clones the state database into ~/.t3-backups,
+//      along with any other app in the way: T3 Code (Beta).app from before the rename, or the
+//      retired side-by-side T3 Code+ build that used the name,
 //   5. renames the new app into place, launches it and waits for its backend to answer.
 //
 // --check stops after step 2 and touches nothing installed. If it fails after step 3, `--rollback <backup dir>` puts the old app and state back.
 //
-//   node scripts/install-upgrade-build.ts --check release/T3-Code-0.8.0-upgrade-arm64.dmg
-//   node scripts/install-upgrade-build.ts release/T3-Code-0.8.0-upgrade-arm64.dmg
-//   node scripts/install-upgrade-build.ts --rollback ~/.t3-backups/upgrade-20261205-1000
+//   node scripts/install-upgrade-build.ts --check release/T3-Code-0.9.0-arm64.dmg
+//   node scripts/install-upgrade-build.ts release/T3-Code-0.9.0-arm64.dmg
+//   node scripts/install-upgrade-build.ts --rollback ~/.t3-backups/upgrade-0.8.0-to-0.9.0-20261205-1000
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
@@ -20,7 +22,10 @@ import * as NodePath from "node:path";
 import * as NodeUtil from "node:util";
 
 const BUNDLE_ID = "com.t3tools.t3code";
-const APP = "/Applications/T3 Code (Beta).app";
+const APP_NAME = "T3 Code+.app";
+const APP = `/Applications/${APP_NAME}`;
+// Upgrade builds before 0.9 kept the official app's file name.
+const LEGACY_APP = "/Applications/T3 Code (Beta).app";
 const HOME = NodeOS.homedir();
 const STATE_DIR = NodePath.join(HOME, ".t3/userdata");
 const PROFILE_DIR = NodePath.join(HOME, "Library/Application Support/t3code-v2");
@@ -68,15 +73,20 @@ const compareVersions = (a: string, b: string) => {
   return 0;
 };
 
+const bundleId = (app: string) => plist(app, "CFBundleIdentifier");
+// The app this script upgrades, wherever it is installed.
+const installedApp = () =>
+  [APP, LEGACY_APP].find((app) => NodeFS.existsSync(app) && bundleId(app) === BUNDLE_ID);
+
 const isRunning = () =>
   run("osascript", ["-e", `application id "${BUNDLE_ID}" is running`]) === "true";
 async function quitApp() {
   if (!isRunning()) return;
-  console.log("Quitting T3 Code (Beta)…");
+  console.log("Quitting T3 Code…");
   tryRun("osascript", ["-e", `tell application id "${BUNDLE_ID}" to quit`]);
   const deadline = Date.now() + QUIT_TIMEOUT_MS;
   while (isRunning()) {
-    if (Date.now() > deadline) fail("T3 Code (Beta) did not quit. Quit it yourself and run again.");
+    if (Date.now() > deadline) fail("T3 Code did not quit. Quit it yourself and run again.");
     await wait(POLL_MS);
   }
   // Its backend and helpers exit after the app does.
@@ -125,12 +135,14 @@ async function waitForBackend(version: string) {
 }
 
 async function rollback(backup: string) {
-  const oldApp = NodePath.join(backup, "T3 Code (Beta).app");
-  if (!NodeFS.existsSync(oldApp)) fail(`${backup} holds no app to restore.`);
+  // The previous app keeps its own file name in the backup, which is where it goes back to.
+  const oldName = NodeFS.readdirSync(backup).find((name) => name.endsWith(".app"));
+  if (oldName === undefined) fail(`${backup} holds no app to restore.`);
+  const oldApp = NodePath.join(backup, oldName!);
   await quitApp();
   const failed = NodePath.join(backup, "failed");
   NodeFS.mkdirSync(failed, { recursive: true });
-  if (NodeFS.existsSync(APP)) NodeFS.renameSync(APP, NodePath.join(failed, "T3 Code (Beta).app"));
+  if (NodeFS.existsSync(APP)) NodeFS.renameSync(APP, NodePath.join(failed, APP_NAME));
   for (const name of STATE_FILES) {
     const current = NodePath.join(STATE_DIR, name);
     if (NodeFS.existsSync(current)) NodeFS.renameSync(current, NodePath.join(failed, name));
@@ -139,28 +151,30 @@ async function rollback(backup: string) {
   }
   NodeFS.renameSync(PROFILE_DIR, NodePath.join(failed, "t3code-v2"));
   run("cp", ["-Rc", NodePath.join(backup, "t3code-v2"), PROFILE_DIR]);
-  run("ditto", [oldApp, APP]);
+  const restored = NodePath.join("/Applications", oldName!);
+  run("ditto", [oldApp, restored]);
   console.log(
     `Restored the app and state from ${backup}; what the failed build wrote is in ${failed}.`,
   );
-  run("open", [APP]);
+  run("open", [restored]);
 }
 
 async function install(dmg: string) {
-  if (!NodeFS.existsSync(APP)) fail(`${APP} is not installed; this script upgrades it in place.`);
+  const current =
+    installedApp() ?? fail(`No ${BUNDLE_ID} app is installed; this script upgrades it in place.`);
   const installed =
-    plist(APP, "CFBundleShortVersionString") ?? fail("Cannot read the installed version.");
+    plist(current, "CFBundleShortVersionString") ?? fail("Cannot read the installed version.");
 
   const mount = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-upgrade-"));
   if (tryRun("hdiutil", ["attach", "-nobrowse", "-readonly", "-mountpoint", mount, dmg]) === null)
     fail(`Cannot mount ${dmg}. If it is already open in Finder, eject it first.`);
-  const staged = `${APP}.installing`;
+  const staged = NodePath.join("/Applications", `${APP_NAME}.installing`);
   let version: string;
   try {
-    const source = NodePath.join(mount, "T3 Code (Beta).app");
-    // A parallel build (T3 Code+) here would start with empty state; it is not an upgrade.
-    if (plist(source, "CFBundleIdentifier") !== BUNDLE_ID)
-      fail(`${dmg} is not an upgrade build: it holds no ${BUNDLE_ID} app named T3 Code (Beta).`);
+    const source = NodePath.join(mount, APP_NAME);
+    // Builds before 0.9 also came as a side-by-side T3 Code+ with its own, empty, state.
+    if (bundleId(source) !== BUNDLE_ID)
+      fail(`${dmg} is not a T3 Code+ upgrade: it holds no ${BUNDLE_ID} app named ${APP_NAME}.`);
     version = plist(source, "CFBundleShortVersionString") ?? fail("Cannot read the new version.");
     const order = compareVersions(version, installed);
     if (order < 0 || (order === 0 && !values["allow-same-version"]))
@@ -189,14 +203,22 @@ async function install(dmg: string) {
   NodeFS.mkdirSync(backup, { recursive: true });
   console.log(`Backing up ${installed} and its state to ${backup}…`);
   cloneState(backup);
-  NodeFS.renameSync(APP, NodePath.join(backup, "T3 Code (Beta).app"));
+  const saved = NodePath.join(backup, NodePath.basename(current));
+  NodeFS.renameSync(current, saved);
+  // Another app with this name, such as the retired side-by-side build, would block the rename.
+  if (NodeFS.existsSync(APP)) {
+    const displaced = NodePath.join(backup, "displaced");
+    NodeFS.mkdirSync(displaced, { recursive: true });
+    NodeFS.renameSync(APP, NodePath.join(displaced, APP_NAME));
+    console.log(`Moved another ${APP_NAME} out of the way, to ${displaced}.`);
+  }
   NodeFS.renameSync(staged, APP);
   try {
     checkApp(APP);
   } catch (error) {
     NodeFS.renameSync(APP, staged);
-    NodeFS.renameSync(NodePath.join(backup, "T3 Code (Beta).app"), APP);
-    run("open", [APP]);
+    NodeFS.renameSync(saved, current);
+    run("open", [current]);
     throw error;
   }
 
@@ -205,9 +227,7 @@ async function install(dmg: string) {
   );
   run("open", [APP]);
   if (await waitForBackend(version)) {
-    console.log(
-      `T3 Code (Beta) ${version} is running. The previous app and state are in ${backup}.`,
-    );
+    console.log(`T3 Code+ ${version} is running. The previous app and state are in ${backup}.`);
     return;
   }
   fail(

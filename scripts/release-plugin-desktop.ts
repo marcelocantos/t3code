@@ -24,9 +24,8 @@ const { values } = NodeUtil.parseArgs({
 });
 
 const repoRoot = NodePath.resolve(import.meta.dirname, "..");
-const mode = process.env.T3CODE_PLUGIN_BUILD;
-if (mode !== "1" && mode !== "upgrade")
-  throw new Error("Set T3CODE_PLUGIN_BUILD to 1 or upgrade, as for any plugin build.");
+if (process.env.T3CODE_PLUGIN_BUILD !== "1")
+  throw new Error("Set T3CODE_PLUGIN_BUILD=1, as for any plugin build.");
 
 // Without these the build compiles T3 Connect out: no sign-in, no cloud-only settings, no
 // `t3 cloud`. .env.example carries the public production values.
