@@ -78,7 +78,15 @@ const bundleId = (app: string) => plist(app, "CFBundleIdentifier");
 const installedApp = () =>
   [APP, LEGACY_APP].find((app) => NodeFS.existsSync(app) && bundleId(app) === BUNDLE_ID);
 
+const LSREGISTER =
+  "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister";
+// AppleScript stops seeing an app once its bundle has moved, but LaunchServices still has its pid.
+const runningPid = () => {
+  const info = tryRun("lsappinfo", ["info", "-only", "pid", "-app", BUNDLE_ID]) ?? "";
+  return /pid = (\d+)/.exec(info)?.[1] ?? null;
+};
 const isRunning = () =>
+  runningPid() !== null ||
   run("osascript", ["-e", `application id "${BUNDLE_ID}" is running`]) === "true";
 async function quitApp() {
   if (!isRunning()) return;
@@ -102,6 +110,8 @@ function checkApp(app: string) {
 }
 
 function cloneState(backup: string) {
+  for (const name of ["userdata", "t3code-v2"])
+    NodeFS.rmSync(NodePath.join(backup, name), { recursive: true, force: true });
   NodeFS.mkdirSync(NodePath.join(backup, "userdata"), { recursive: true });
   for (const name of STATE_FILES) {
     const source = NodePath.join(STATE_DIR, name);
@@ -128,7 +138,13 @@ async function waitForBackend(version: string) {
       () => false,
     );
     if (started === version && ready) return true;
-    if (!isRunning()) return false;
+    const pid = runningPid();
+    if (pid === null) return false;
+    const executable = tryRun("ps", ["-o", "comm=", "-p", pid]) ?? "";
+    if (!executable.startsWith(`${APP}/`)) {
+      console.error(`Another copy of the app is running instead: ${executable}`);
+      return false;
+    }
     await wait(POLL_MS);
   }
   return false;
@@ -197,12 +213,20 @@ async function install(dmg: string) {
     return;
   }
 
-  await quitApp();
   const stamp = new Date().toISOString().replace(/[-:]/g, "").replace("T", "-").slice(0, 13);
   const backup = NodePath.join(BACKUP_ROOT, `upgrade-${installed}-to-${version}-${stamp}`);
   NodeFS.mkdirSync(backup, { recursive: true });
-  console.log(`Backing up ${installed} and its state to ${backup}…`);
-  cloneState(backup);
+  // Something relaunched the app during the first 0.9.0 install, so copy the state only while
+  // nothing runs, and check again afterwards.
+  for (let attempt = 1; ; attempt++) {
+    await quitApp();
+    console.log(`Backing up ${installed} and its state to ${backup}…`);
+    cloneState(backup);
+    if (!isRunning()) break;
+    if (attempt === 3)
+      fail("T3 Code keeps being relaunched during the backup. Find what opens it.");
+    console.log("The app was relaunched during the backup; quitting it and backing up again.");
+  }
   const saved = NodePath.join(backup, NodePath.basename(current));
   NodeFS.renameSync(current, saved);
   // Another app with this name, such as the retired side-by-side build, would block the rename.
@@ -221,7 +245,11 @@ async function install(dmg: string) {
     run("open", [current]);
     throw error;
   }
+  // LaunchServices would otherwise relaunch the old copy in the backup by its bundle id.
+  tryRun(LSREGISTER, ["-u", saved]);
 
+  // `open` would only bring forward a copy that is already running.
+  await quitApp();
   console.log(
     `Launching ${version}. The first launch migrates the database, which can take minutes.`,
   );
