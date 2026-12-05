@@ -24,7 +24,17 @@ The `upgrade` build is for replacing an installed official app with this fork wh
 
 The updater is switched off by the build itself, not only by the absence of a publish feed: the packaged app carries no `app-update.yml`, and the desktop refuses to configure or check any feed, including a managed-policy or mock feed. Otherwise an official release could replace the fork without notice. About shows "Plugin panels build" to tell the two apart.
 
-Back up `~/.t3` and `~/Library/Application Support/t3code-v2` before the first launch. Chromium and the SQLite database are not safe to share between two running versions, so quit the old app first. This repository does not take or verify backups.
+Both variants show as **T3 Code+**, but only the upgrade DMG (`release/T3-Code-<version>-upgrade-arm64.dmg`) continues an existing installation. A parallel DMG, such as the one on a GitHub release, opens with empty state, because its state directory and Keychain key are separate.
+
+Install an upgrade build with the script, not by dragging it from the DMG:
+
+```sh
+node apps/server/scripts/rehearse-migrations.ts "$(scratch-root)/t3-rehearse"   # optional: migrate a copy of the real database first
+node scripts/install-upgrade-build.ts --check release/T3-Code-<version>-upgrade-arm64.dmg
+node scripts/install-upgrade-build.ts release/T3-Code-<version>-upgrade-arm64.dmg
+```
+
+The script refuses a parallel or older build, and checks its copy of the new app with `codesign` and `spctl` before touching the installed one. Then it quits the running app, moves the old app and clones its state into `~/.t3-backups/upgrade-<old>-to-<new>-<time>`, swaps the new app in and waits for its backend to answer. A drag from the DMG copies over the app even while it runs. When that was done with 0.8.0, Gatekeeper refused the copy, although the DMG's app passes every check. macOS then offers to move the app to the Bin, which removes the only installed copy. If the new build does not come up, do not move it to the Bin. Run `node scripts/install-upgrade-build.ts --rollback <backup dir>`, which restores the old app, database and browser profile. A rollback discards what the new build wrote, and an older build may not open a database the new one has migrated.
 
 ### Signing and notarization
 
