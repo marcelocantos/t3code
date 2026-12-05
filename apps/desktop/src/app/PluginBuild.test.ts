@@ -26,9 +26,7 @@ const resolvePaths = (mode: string | undefined) =>
         () => import("./DesktopStatePaths.ts"),
       );
       const { resolveUserDataPath } = yield* Effect.promise(() => import("./DesktopUserData.ts"));
-      const { isPluginBuild, isUpgradePluginBuild } = yield* Effect.promise(
-        () => import("./PluginBuild.ts"),
-      );
+      const { isPluginBuild } = yield* Effect.promise(() => import("./PluginBuild.ts"));
       const input = {
         homeDirectory: "/Users/example",
         joinPath: (...segments: string[]) => segments.join("/"),
@@ -43,7 +41,7 @@ const resolvePaths = (mode: string | undefined) =>
         baseDir: resolveDesktopBaseDir(input),
         customBaseDir: resolveDesktopBaseDir({ ...input, t3Home: Option.some("/tmp/custom") }),
         profile,
-        flags: { isPluginBuild, isUpgradePluginBuild },
+        isPluginBuild,
       };
     }),
   );
@@ -53,26 +51,17 @@ it.effect("keeps upstream paths when the build mode is unset", () =>
     const paths = yield* resolvePaths(undefined);
     expect(paths.baseDir).toBe("/Users/example/.t3");
     expect(paths.profile).toBe("/tmp/application-support/t3code-v2");
-    expect(paths.flags).toEqual({ isPluginBuild: false, isUpgradePluginBuild: false });
+    expect(paths.isPluginBuild).toBe(false);
   }),
 );
 
-it.effect("isolates parallel plugin build data and browser profiles from the official app", () =>
+it.effect("plugin build reuses the official data and browser profile", () =>
   Effect.gen(function* () {
-    const paths = yield* resolvePaths("parallel");
-    expect(paths.baseDir).toBe("/Users/example/.t3-plugins");
-    expect(paths.customBaseDir).toBe("/tmp/custom");
-    expect(paths.profile).toBe("/tmp/application-support/t3code-plugins");
-    expect(paths.flags).toEqual({ isPluginBuild: true, isUpgradePluginBuild: false });
-  }),
-);
-
-it.effect("upgrade build reuses the official data and browser profile", () =>
-  Effect.gen(function* () {
-    const paths = yield* resolvePaths("upgrade");
+    const paths = yield* resolvePaths("plugins");
     expect(paths.baseDir).toBe("/Users/example/.t3");
+    expect(paths.customBaseDir).toBe("/tmp/custom");
     expect(paths.profile).toBe("/tmp/application-support/t3code-v2");
-    expect(paths.flags).toEqual({ isPluginBuild: false, isUpgradePluginBuild: true });
+    expect(paths.isPluginBuild).toBe(true);
   }),
 );
 
@@ -112,14 +101,30 @@ it.effect("upstream build configures the update feed it is given", () =>
   }),
 );
 
-it.effect("upgrade build never configures an update feed, even when one is available", () =>
+it.effect("plugin build never configures an update feed, even when one is available", () =>
   Effect.gen(function* () {
-    const upgrade = yield* configureUpdates("upgrade");
-    expect(upgrade.state.status).toBe("disabled");
-    expect(upgrade.state.enabled).toBe(false);
-    expect(upgrade.state.message).toMatch(/plugin-panels build/);
-    expect(upgrade.checked).toBe(false);
-    expect(upgrade.feedUrls).toEqual([]);
-    expect(upgrade.checkCount).toBe(0);
+    const plugin = yield* configureUpdates("plugins");
+    expect(plugin.state.status).toBe("disabled");
+    expect(plugin.state.enabled).toBe(false);
+    expect(plugin.state.message).toMatch(/plugin-panels build/);
+    expect(plugin.checked).toBe(false);
+    expect(plugin.feedUrls).toEqual([]);
+    expect(plugin.checkCount).toBe(0);
+  }),
+);
+
+const branding = (mode: string | undefined) =>
+  withMode(mode, () =>
+    Effect.promise(() => import("./DesktopEnvironment.ts")).pipe(
+      Effect.map(({ resolveDesktopAppBranding }) =>
+        resolveDesktopAppBranding({ isDevelopment: false, appVersion: "0.9.0" }),
+      ),
+    ),
+  );
+
+it.effect("names the plugin build T3 Code+ with no stage label", () =>
+  Effect.gen(function* () {
+    expect((yield* branding("plugins")).displayName).toBe("T3 Code+");
+    expect((yield* branding(undefined)).displayName).toBe("T3 Code (Beta)");
   }),
 );

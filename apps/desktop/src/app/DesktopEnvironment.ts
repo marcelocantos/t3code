@@ -87,10 +87,9 @@ export class DesktopEnvironment extends Context.Service<
   }
 >()("@t3tools/desktop/app/DesktopEnvironment") {}
 
-// Electron's own name stays "T3 Code Plugins" in the fork: macOS keys the Keychain "Safe Storage"
-// item that protects saved environment secrets to it. Only the name people see is "T3 Code+".
-const APP_BASE_NAME = isPluginBuild ? "T3 Code Plugins" : "T3 Code";
-const APP_DISPLAY_BASE_NAME = isPluginBuild ? "T3 Code+" : APP_BASE_NAME;
+// The fork is named T3 Code+ with no stage label. Its Keychain "Safe Storage" item is keyed to the
+// package name (t3code), not to this name, so renaming it keeps saved secrets readable.
+const APP_BASE_NAME = isPluginBuild ? "T3 Code+" : "T3 Code";
 
 function resolveDesktopAppStageLabel(input: {
   readonly isDevelopment: boolean;
@@ -111,7 +110,7 @@ export function resolveDesktopAppBranding(input: {
   return {
     baseName: APP_BASE_NAME,
     stageLabel,
-    displayName: `${APP_DISPLAY_BASE_NAME} (${stageLabel})`,
+    displayName: isPluginBuild ? APP_BASE_NAME : `${APP_BASE_NAME} (${stageLabel})`,
   };
 }
 

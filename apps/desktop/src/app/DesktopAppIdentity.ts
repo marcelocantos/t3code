@@ -10,7 +10,7 @@ import * as Schema from "effect/Schema";
 import * as ElectronApp from "../electron/ElectronApp.ts";
 import * as DesktopAssets from "./DesktopAssets.ts";
 import * as DesktopEnvironment from "./DesktopEnvironment.ts";
-import { isUpgradePluginBuild } from "./PluginBuild.ts";
+import { isPluginBuild } from "./PluginBuild.ts";
 import * as DesktopUserData from "./DesktopUserData.ts";
 
 const COMMIT_HASH_PATTERN = /^[0-9a-f]{7,40}$/i;
@@ -94,13 +94,15 @@ export const make = Effect.gen(function* () {
     const commitHash = yield* resolveAboutCommitHash;
     // Electron strips spaces but keeps parentheses in its User-Agent token, breaking Turnstile in preview sessions.
     yield* electronApp.setName(
-      `${environment.branding.baseName} ${environment.branding.stageLabel}`,
+      isPluginBuild
+        ? "T3 Code Plus"
+        : `${environment.branding.baseName} ${environment.branding.stageLabel}`,
     );
     yield* electronApp.setAboutPanelOptions({
       applicationName: environment.displayName,
       applicationVersion: environment.appVersion,
       version: Option.getOrElse(commitHash, () => "unknown"),
-      ...(isUpgradePluginBuild ? { credits: "Plugin panels build" } : {}),
+      ...(isPluginBuild ? { credits: "Plugin panels build" } : {}),
     });
 
     if (environment.platform === "win32") {

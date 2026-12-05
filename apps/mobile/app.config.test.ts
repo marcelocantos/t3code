@@ -65,6 +65,6 @@ it("gives the plugin build its own identity beside the official app", async () =
   expect(appleAppSiteAssociation.applinks.details[0]?.appIDs.join()).not.toContain(identifier);
 });
 
-it("rejects the in-place upgrade mode, which only the desktop can sign", async () => {
-  await expect(loadConfig("production", "upgrade")).rejects.toThrow("no mobile build");
+it("rejects build modes other than the fork's", async () => {
+  await expect(loadConfig("production", "upgrade")).rejects.toThrow("T3CODE_PLUGIN_BUILD");
 });

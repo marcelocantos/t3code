@@ -45,42 +45,23 @@ describe("T3CODE_PLUGIN_BUILD packaging", () => {
     }),
   );
 
-  it.effect("installs beside the official app in parallel mode", () =>
+  it.effect("replaces the official app as T3 Code+ without a publish feed", () =>
     Effect.gen(function* () {
       const { config, productName } = yield* loadBuild("1");
-      assert.equal(config.appId, "com.marcelocantos.t3code.plugins");
+      // The official bundle id keeps the official app's data, Keychain item and permissions.
+      assert.equal(config.appId, "com.t3tools.t3code");
       assert.equal(productName, "T3 Code+");
       assert.isNull(config.publish);
     }),
   );
 
-  it.effect("replaces the official app in upgrade mode without a publish feed", () =>
-    Effect.gen(function* () {
-      const { config, productName } = yield* loadBuild("upgrade");
-      assert.equal(config.appId, "com.t3tools.t3code");
-      assert.equal(productName, "T3 Code (Beta)");
-      assert.isNull(config.publish);
-      // Spotlight shows the localized name; the bundle name the state paths depend on is unchanged.
-      assert.isTrue(
-        (config.mac as { extendInfo: Record<string, unknown> }).extendInfo
-          .LSHasLocalizedDisplayName,
-      );
-      assert.deepInclude(config.extraResources as ReadonlyArray<unknown>, {
-        from: "apps/desktop/resources/upgrade/InfoPlist.strings",
-        to: "en.lproj/InfoPlist.strings",
-      });
-    }),
-  );
-
   it.effect("signs plugin builds with the hardened runtime and no provisioning profile", () =>
     Effect.gen(function* () {
-      for (const mode of ["1", "upgrade"]) {
-        const mac = (yield* loadBuild(mode, true)).config.mac as Record<string, unknown>;
-        assert.isTrue(mac.hardenedRuntime);
-        assert.match(String(mac.entitlements), /entitlements\.plugins\.mac\.plist$/);
-        assert.equal(mac.entitlementsInherit, mac.entitlements);
-        assert.isUndefined(mac.provisioningProfile);
-      }
+      const mac = (yield* loadBuild("1", true)).config.mac as Record<string, unknown>;
+      assert.isTrue(mac.hardenedRuntime);
+      assert.match(String(mac.entitlements), /entitlements\.plugins\.mac\.plist$/);
+      assert.equal(mac.entitlementsInherit, mac.entitlements);
+      assert.isUndefined(mac.provisioningProfile);
       const official = (yield* loadBuild("", true)).config.mac as Record<string, unknown>;
       assert.isUndefined(official.entitlements);
     }),

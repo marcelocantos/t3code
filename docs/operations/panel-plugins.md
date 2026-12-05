@@ -2,29 +2,36 @@
 
 ## Install the macOS plugin build
 
-Download the Apple Silicon DMG from [this fork's releases](https://github.com/marcelocantos/t3code/releases), open it, and drag **T3 Code+.app** to Applications. (Releases before the rename installed **T3 Code Plugins.app**; delete it after installing, as both are the same app and share their data.) Releases signed with a Developer ID open without a warning. Earlier, ad-hoc signed releases need approval in **System Settings → Privacy & Security → Open Anyway** after the first launch attempt.
+The fork is **T3 Code+**. It replaces the official T3 Code desktop app and continues its installation: it has the official bundle identifier, reads `~/.t3` and the `t3code-v2` browser profile, and uses the same Keychain item for saved secrets, so settings, projects and threads carry over. The official app and the fork cannot be installed side by side. Before 0.9.0 the fork came in two variants: a side-by-side **T3 Code+** with its own data in `~/.t3-plugins`, and an in-place build named **T3 Code (Beta)**. Only the in-place build remains, now named T3 Code+.
 
-The fork runs alongside the official app. Its data lives in `~/.t3-plugins/userdata` and its browser profile in `~/Library/Application Support/t3code-plugins`. It starts with a separate workspace list; add your existing project directories. Automatic updates are disabled for this build; install subsequent releases from the same release page. Do not set `T3CODE_HOME` to the official app's data directory.
+Download the Apple Silicon DMG from [this fork's releases](https://github.com/marcelocantos/t3code/releases) and install it with the script, not by dragging it from the DMG:
 
-Use this fork's desktop app or bundled web client for panels; official T3 clients do not include the panel renderers. Both desktop apps register the upstream `t3code` link scheme, so external sign-in/deep links can open either app. Direct environment connections avoid that ambiguity.
+```sh
+node apps/server/scripts/rehearse-migrations.ts "$(scratch-root)/t3-rehearse"   # optional: migrate a copy of the real database first
+node scripts/install-upgrade-build.ts --check T3-Code-<version>-arm64.dmg
+node scripts/install-upgrade-build.ts T3-Code-<version>-arm64.dmg
+```
+
+The script refuses anything but a newer `com.t3tools.t3code` build, and checks its copy of the new app with `codesign` and `spctl` before touching the installed one. Then it quits the running app, moves the old app and clones its state into `~/.t3-backups/upgrade-<old>-to-<new>-<time>`, puts the new app at `/Applications/T3 Code+.app` and waits for its backend to answer. The old app may be `T3 Code (Beta).app`, the name before 0.9.0; another app already at `T3 Code+.app`, such as the retired side-by-side build, is moved into the backup's `displaced` folder. A Dock icon kept for `T3 Code (Beta).app` stops working after the rename; drag T3 Code+ to the Dock again.
+
+A drag from the DMG copies over the app even while it runs. When that was done with 0.8.0, Gatekeeper refused the copy, although the DMG's app passes every check. macOS then offers to move the app to the Bin, which removes the only installed copy. If a new build does not come up, do not move it to the Bin. Run `node scripts/install-upgrade-build.ts --rollback <backup dir>`, which restores the old app, database and browser profile. A rollback discards what the new build wrote, and an older build may not open a database the new one has migrated.
+
+Use this fork's desktop app or bundled web client for panels; official T3 clients do not include the panel renderers.
 
 A plugin that advertises itself (see [Discovery](#discovery)) appears in **Settings → Plugins**; nothing needs configuring by hand. The URL it advertises is resolved by the T3 environment hosting the thread, so a loopback address refers to that machine. T3 never launches a discovered plugin: each one is a service its own project runs. Only a sidecar entry in `panel-plugins.json` (below) makes T3 start a process.
 
 ## Build modes
 
-`T3CODE_PLUGIN_BUILD` selects the packaging variant. Set the same value for both `vp run build:desktop` and `vp run dist:desktop:artifact --platform mac --target dmg --arch arm64 --skip-build`; the build rejects any other value.
+`T3CODE_PLUGIN_BUILD=1` builds the fork; unset builds upstream. Set it for both `vp run build:desktop` and `vp run dist:desktop:artifact --platform mac --target dmg --arch arm64 --skip-build`; the build rejects any other value.
 
-| Value     | Variant              | App identity                                     | State                                     | Updates          |
-| --------- | -------------------- | ------------------------------------------------ | ----------------------------------------- | ---------------- |
-| unset     | Upstream             | `com.t3tools.t3code`, **T3 Code (Beta)**         | `~/.t3`, `t3code-v2` profile              | Upstream feed    |
-| `1`       | Parallel (above)     | `com.marcelocantos.t3code.plugins`, **T3 Code+** | `~/.t3-plugins`, `t3code-plugins` profile | No feed          |
-| `upgrade` | In-place replacement | `com.t3tools.t3code`, **T3 Code (Beta)**         | `~/.t3`, `t3code-v2` profile              | Disabled in code |
+| Value | Variant  | App identity                             | State                        | Updates          |
+| ----- | -------- | ---------------------------------------- | ---------------------------- | ---------------- |
+| unset | Upstream | `com.t3tools.t3code`, **T3 Code (Beta)** | `~/.t3`, `t3code-v2` profile | Upstream feed    |
+| `1`   | Fork     | `com.t3tools.t3code`, **T3 Code+**       | `~/.t3`, `t3code-v2` profile | Disabled in code |
 
-The `upgrade` build is for replacing an installed official app with this fork while keeping its settings, projects, threads, browser profile and Keychain entry name. It shares the official bundle identifier, package name, product name and state paths, so installing it over `T3 Code (Beta).app` continues the same installation. Spotlight, Finder, the Dock and the menu bar still call it **T3 Code+**: the build adds a localized display name, leaving the bundle and product names alone. Plugin configuration lives in its own files and this mode adds no schema of its own. The merged upstream code may still migrate the shared database, which an older official build may not open, so keep the backup until the new build has proven itself. A build signed with a different identity than the installed app may prompt for Keychain access.
+Only the product name differs, which renames the app bundle, its window and menus. Electron keys the Keychain "Safe Storage" item to the package name (`t3code`), which both variants share, so renaming the app keeps saved secrets readable. Plugin configuration lives in its own files and the fork adds no schema of its own. The merged upstream code may still migrate the shared database, which an older official build may not open, so keep the backup until the new build has proven itself. A build signed with a different identity than the installed app may prompt for Keychain access.
 
-The updater is switched off by the build itself, not only by the absence of a publish feed: the packaged app carries no `app-update.yml`, and the desktop refuses to configure or check any feed, including a managed-policy or mock feed. Otherwise an official release could replace the fork without notice. About shows "Plugin panels build" to tell the two apart.
-
-Back up `~/.t3` and `~/Library/Application Support/t3code-v2` before the first launch. Chromium and the SQLite database are not safe to share between two running versions, so quit the old app first. This repository does not take or verify backups.
+The updater is switched off by the build itself, not only by the absence of a publish feed: the packaged app carries no `app-update.yml`, and the desktop refuses to configure or check any feed, including a managed-policy or mock feed. Otherwise an official release could replace the fork without notice. About shows "Plugin panels build".
 
 ### Signing and notarization
 
@@ -40,13 +47,13 @@ The build needs T3 Connect's public configuration (relay URL, Clerk publishable 
 
 The script reads the team and the App Store Connect API key from `~/.appstoreconnect/canticode.json` (`--notary-config` to change it). It expects the Developer ID certificate and its private key in the login keychain. Only the team's Account Holder can create that certificate, at [Certificates](https://developer.apple.com/account/resources/certificates/add) → **Developer ID Application**, from a certificate signing request made on this Mac. Double-click the downloaded `.cer` to pair it with the key.
 
-Keep the team and the bundle identifier of a mode unchanged between releases. macOS ties privacy permissions and Keychain access to the signing team and the bundle identifier. An ad-hoc signature is tied to one exact build instead, so every ad-hoc upgrade can lose them.
+Keep the team and the bundle identifier unchanged between releases. macOS ties privacy permissions and Keychain access to the signing team and the bundle identifier. An ad-hoc signature is tied to one exact build instead, so every ad-hoc upgrade can lose them.
 
 `--identity <name> --skip-notarize` signs with another identity, such as an Apple Development certificate, to check signing and launch without notarizing.
 
 ### Mobile
 
-`T3CODE_PLUGIN_BUILD=1` gives the mobile app the matching identity: `com.marcelocantos.t3code.plugins`, **T3 Code+**, scheme `t3code-plugins`, signed by the maintainer's Personal Team. It installs beside the store app and never checks the upstream OTA feed. A Personal Team cannot sign extension targets, App Groups, push or associated domains, so the build has no widgets, share extension or push notifications, and `app.t3.codes` links keep opening the official app. `upgrade` is rejected on mobile because the official identifiers only sign inside T3's team.
+`T3CODE_PLUGIN_BUILD=1` gives the mobile app the matching identity: `com.marcelocantos.t3code.plugins`, **T3 Code+**, scheme `t3code-plugins`, signed by the maintainer's Personal Team. It installs beside the store app and never checks the upstream OTA feed. A Personal Team cannot sign extension targets, App Groups, push or associated domains, so the build has no widgets, share extension or push notifications, and `app.t3.codes` links keep opening the official app. Unlike the desktop fork it cannot replace the official app, because the official identifiers only sign inside T3's team.
 
 Both builds bundle the JavaScript, so no Metro server is needed. Run them from `apps/mobile`.
 

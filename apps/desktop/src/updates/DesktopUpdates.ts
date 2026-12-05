@@ -37,7 +37,7 @@ import * as ElectronUpdater from "../electron/ElectronUpdater.ts";
 import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import * as IpcChannels from "../ipc/channels.ts";
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
-import { isUpgradePluginBuild } from "../app/PluginBuild.ts";
+import { isPluginBuild } from "../app/PluginBuild.ts";
 import * as DesktopSshEnvironment from "../ssh/DesktopSshEnvironment.ts";
 import * as DesktopUpdatePolicy from "./DesktopUpdatePolicy.ts";
 import {
@@ -502,7 +502,7 @@ export const make = Effect.gen(function* () {
         isDebPackage,
         disabledByEnv: config.disableAutoUpdate,
         hasUpdateFeedConfig: hasFeedConfig,
-        disabledByBuild: isUpgradePluginBuild,
+        disabledByBuild: isPluginBuild,
       }),
     );
   });
@@ -1347,7 +1347,7 @@ export const make = Effect.gen(function* () {
         });
       }
 
-      if (isUpgradePluginBuild) {
+      if (isPluginBuild) {
         // Never point electron-updater at any feed in this build.
       } else if (mockUpdates) {
         yield* electronUpdater.setFeedURL({

@@ -12,12 +12,9 @@ Object.assign(process.env, repoEnv);
 process.env.EXPO_NO_TYPESCRIPT_SETUP = "1";
 
 const APP_VARIANT = resolveAppVariant(repoEnv.APP_VARIANT);
-// The official identifiers cannot be signed outside T3's team, so mobile has no in-place upgrade.
-const pluginBuildMode = parsePluginBuildMode(repoEnv.T3CODE_PLUGIN_BUILD);
-if (pluginBuildMode === "upgrade") {
-  throw new Error('T3CODE_PLUGIN_BUILD="upgrade" has no mobile build; use "1".');
-}
-const isPluginBuild = pluginBuildMode === "parallel";
+// The official identifiers cannot be signed outside T3's team, so the mobile fork installs beside
+// the official app instead of replacing it as the desktop fork does.
+const isPluginBuild = parsePluginBuildMode(repoEnv.T3CODE_PLUGIN_BUILD) === "plugins";
 // Installed beside the official app, signed by the fork maintainer's Personal Team (docs/operations/panel-plugins.md).
 const PLUGIN_BUILD_IDENTITY = {
   appName: "T3 Code+",
