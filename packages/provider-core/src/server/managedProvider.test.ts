@@ -414,6 +414,61 @@ describe("makeManagedServerProvider", () => {
     ).pipe(Effect.provide(Layer.mergeAll(layerAlwaysRunTest, TestClock.layer()))),
   );
 
+  it.effect("refreshes usage for a ready provider without starting another full check", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const checkCalls = yield* Ref.make(0);
+        const usageCalls = yield* Ref.make(0);
+        const releaseInitialCheck = yield* Deferred.make<void>();
+        const stale = {
+          checkedAt: "2026-04-10T00:00:01.000Z",
+          windows: [
+            { id: "subscription", kind: "weekly" as const, label: "Weekly", usedPercent: 0 },
+          ],
+        };
+        const fresh = {
+          checkedAt: "2026-04-10T00:00:05.000Z",
+          windows: [
+            { id: "subscription", kind: "weekly" as const, label: "Weekly", usedPercent: 6 },
+          ],
+        };
+        const provider = yield* makeManagedServerProvider<TestSettings>({
+          resolveMaintenance: () => Effect.succeed(maintenanceCapabilities),
+          getSettings: Effect.succeed({ enabled: true }),
+          streamSettings: Stream.empty,
+          haveSettingsChanged: (previous, next) => previous.enabled !== next.enabled,
+          refreshOnInterval: (snapshot) => snapshot.status !== "ready",
+          refreshUsageOnInterval: true,
+          initialSnapshot: () => Effect.succeed(initialSnapshot),
+          checkProvider: Deferred.await(releaseInitialCheck).pipe(
+            Effect.andThen(Ref.updateAndGet(checkCalls, (count) => count + 1)),
+            Effect.as({ ...refreshedSnapshot, usageLimits: stale }),
+          ),
+          checkUsageLimits: Ref.updateAndGet(usageCalls, (count) => count + 1).pipe(
+            Effect.as(fresh),
+          ),
+          refreshInterval: "1 second",
+        });
+        const updates = yield* provider.streamChanges.pipe(
+          Stream.take(2),
+          Stream.runCollect,
+          Effect.forkChild,
+        );
+        yield* Effect.yieldNow;
+        yield* Deferred.succeed(releaseInitialCheck, undefined);
+        yield* TestClock.adjust("1 second");
+
+        const published = Array.from(yield* Fiber.join(updates));
+        assert.strictEqual(published[0]?.usageLimits?.windows[0]?.usedPercent, 0);
+        assert.strictEqual(published[1]?.usageLimits?.windows[0]?.usedPercent, 6);
+        assert.strictEqual(yield* Ref.get(checkCalls), 1);
+        yield* TestClock.adjust("1 second");
+        assert.strictEqual(yield* Ref.get(checkCalls), 1);
+        assert.strictEqual(yield* Ref.get(usageCalls), 2);
+      }),
+    ).pipe(Effect.provide(Layer.mergeAll(layerAlwaysRunTest, TestClock.layer()))),
+  );
+
   it.effect("rechecks a ready provider after one failed periodic check before publishing it", () =>
     Effect.scoped(
       Effect.gen(function* () {
