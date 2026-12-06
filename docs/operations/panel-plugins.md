@@ -318,7 +318,8 @@ surfaces need `orchestration:read`.
 **Scopes.** A plugin declares where its panels go with `"scopes": ["thread", "environment"]` in its
 discovery probe answer, or in its `panel-plugins.json` entry. The default is `["thread"]`, so an older
 plugin never receives the frames below. Thread panels sit in thread details; environment panels sit
-in the left sidebar. An environment subscription has no thread:
+in the left sidebar. `links`, `completions` and `instructions` are not panels: they do not open a
+WebSocket. An environment subscription has no thread:
 
 ```json
 {
@@ -544,6 +545,29 @@ and desktop composer, a link in the sent message, and shows the plugin's card on
 click (on mobile, on tap), so a reference to something with no web address can still be looked at.
 The agent reads the link as written, so make its text and URL meaningful on their own. Card
 requests carry no workspace: put what the card needs, such as the repository, in the URL.
+
+## Agent instructions
+
+A plugin can add one short block to the agent system prompt, so the agent learns a reference form
+the plugin owns. It needs no panels. Declare the `instructions` scope and one `instructions` string
+in the probe answer or the `panel-plugins.json` entry:
+
+```json
+{
+  "scopes": ["instructions"],
+  "instructions": "When you mention a ledger entry, write it as a Markdown link, [E12](ledger://acme/ledger#E12), not as a bare id."
+}
+```
+
+The string is at most 1,024 UTF-8 bytes. T3 removes control characters other than newline and tab,
+rejects the string when it contains `<` or `>`, and rejects it when nothing remains. A rejected
+string does not make the plugin incompatible: the plugin still connects, and that block is left out.
+One string, one block.
+
+Adding the `instructions` scope asks the user, the same way adding link cards does. Changing the
+text of a plugin that already has the scope does not ask again. The agent sees the block only while
+the plugin is enabled and the scope is allowed. A disabled plugin contributes nothing. Harnesses
+that receive T3's runtime instructions also receive this block.
 
 ## Embedded web applications
 

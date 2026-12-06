@@ -31,6 +31,37 @@ describe("buildCodexAdditionalContext", () => {
   });
 });
 
+describe("Codex plugin instructions", () => {
+  it("keeps each plugin block in its own entry, after runtime and within the cap", () => {
+    const text = "Write ledger entries as Markdown links.";
+    const context = buildCodexAdditionalContext(
+      {
+        model: "gpt-6.1-sol",
+        pluginInstructions: [{ id: "github.com/acme/ledger", text }],
+      },
+      { browser: true, device: false },
+    );
+
+    NodeAssert.ok(!context.t3_code_runtime?.value.includes(text));
+    NodeAssert.ok(context.t3_code_runtime_plugins_01?.value.includes(text));
+    NodeAssert.match(
+      context.t3_code_runtime_plugins_01?.value ?? "",
+      /<plugin_instructions id="github\.com\/acme\/ledger">/,
+    );
+    const keys = Object.keys(context);
+    const runtime = keys.indexOf("t3_code_runtime");
+    const plugins = keys.indexOf("t3_code_runtime_plugins_01");
+    const tools = keys.indexOf("t3_code_tools");
+    NodeAssert.ok(runtime >= 0 && plugins > runtime && tools > plugins);
+    for (const [key, entry] of Object.entries(context)) {
+      NodeAssert.ok(
+        Buffer.byteLength(entry.value, "utf8") <= CODEX_ADDITIONAL_CONTEXT_VALUE_MAX_BYTES,
+        key,
+      );
+    }
+  });
+});
+
 describe("Codex runtime context", () => {
   it("flattens multiline metadata into single-line runtime info", () => {
     const instructions = runtimeInstructions({

@@ -273,6 +273,62 @@ describe("probing advertised services", () => {
     }).pipe(Effect.scoped),
   );
 
+  it.live("keeps a bounded instruction and drops an over-long or unsafe one", () =>
+    Effect.gen(function* () {
+      const kept = "Write the reference as a Markdown link.";
+      const service = yield* upstream((response, url) => {
+        if (url === "/long") {
+          return json(response, {
+            ...example,
+            scopes: ["instructions"],
+            instructions: "x".repeat(1_025),
+          });
+        }
+        if (url === "/tag") {
+          return json(response, {
+            ...example,
+            scopes: ["instructions"],
+            instructions: "has <tag>",
+          });
+        }
+        if (url === "/control") {
+          return json(response, {
+            ...example,
+            scopes: ["instructions"],
+            instructions: "kept\u0000words",
+          });
+        }
+        if (url === "/blank") {
+          return json(response, { ...example, scopes: ["instructions"], instructions: "\u0000" });
+        }
+        if (url === "/number") {
+          return json(response, { ...example, scopes: ["instructions"], instructions: 12 });
+        }
+        return json(response, { ...example, scopes: ["instructions"], instructions: kept });
+      });
+      const directory = yield* scopedDirectory;
+      for (const path of ["long", "tag", "control", "blank", "number", "ok"]) {
+        NodeFS.writeFileSync(
+          NodePath.join(directory, instanceFile(path)),
+          manifest(`http://127.0.0.1:${service.port}/${path}`),
+        );
+      }
+      const live = yield* scanLivePlugins(directory);
+      const byPath = Object.fromEntries(
+        live.map((found) => [new URL(found.baseUrl).pathname, found.instructions]),
+      );
+      expect(live).toHaveLength(6);
+      expect(byPath).toEqual({
+        "/ok": kept,
+        "/control": "keptwords",
+        "/long": undefined,
+        "/tag": undefined,
+        "/blank": undefined,
+        "/number": undefined,
+      });
+    }).pipe(Effect.scoped),
+  );
+
   it.live("drops services that are stale, impostors, redirects or not JSON", () =>
     Effect.gen(function* () {
       const service = yield* upstream((response, url) => {

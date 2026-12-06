@@ -72,6 +72,12 @@ export function describePluginDiscoveryItem(
             name: item.name,
           }),
         );
+      if (item.discoveredBaseUrl === undefined && item.pendingScopes?.includes("instructions"))
+        return resolve(
+          msg("{name} now also asks to add a short instruction to the agent prompt. Allow it?", {
+            name: item.name,
+          }),
+        );
       return item.discoveredBaseUrl === undefined
         ? item.live
           ? resolve(msg("Enabled", { $context: "plugin state" }))

@@ -804,6 +804,9 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   // Above the settings it writes when a theme is applied.
   Layer.provideMerge(EnvironmentTheme.layer),
   Layer.provideMerge(layerServerSettings),
+  // The same discovery layer PanelPlugins already builds. Memoized, so the session manager reads
+  // the instance whose scanner and Allow actions update the stored instruction text.
+  Layer.provideMerge(PluginDiscovery.layer),
   Layer.provideMerge(layerSourceControlProviderRegistry),
   Layer.provideMerge(layerGit),
   Layer.provideMerge(layerVcs),

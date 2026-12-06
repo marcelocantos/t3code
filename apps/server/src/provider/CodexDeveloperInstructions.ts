@@ -1,6 +1,9 @@
-import type { AgentFeedbackMode } from "@t3tools/contracts";
+import type { AgentFeedbackMode, PluginInstructionBlock } from "@t3tools/contracts";
 import type { V2TurnStartParams__AdditionalContextEntry } from "effect-codex-app-server/schema";
-import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
+import {
+  buildRuntimeInstructions,
+  formatPluginInstructionBlocks,
+} from "@t3tools/provider-core/server/runtimeInstructions";
 
 import {
   T3_CODE_BROWSER_TOOL_INSTRUCTIONS,
@@ -37,6 +40,8 @@ export interface CodexRuntimeInfo {
   readonly model: string;
   readonly modelName?: string | undefined;
   readonly reasoningEffort?: string | undefined;
+  /** Enabled plugins' prompt blocks. Their own entries, so the runtime entry stays under the cap. */
+  readonly pluginInstructions?: ReadonlyArray<PluginInstructionBlock> | undefined;
 }
 
 /** Keep this outside collaboration mode; model-catalog mode text overrides client developer_instructions. */
@@ -55,8 +60,43 @@ export function buildCodexAdditionalContext(
     ),
     t3_code_runtime: {
       kind: "application",
-      value: buildRuntimeInstructions({ harness: "Codex", ...runtime }),
+      value: buildRuntimeInstructions({
+        harness: "Codex",
+        agentFeedback: runtime.agentFeedback,
+        model: runtime.model,
+        modelName: runtime.modelName,
+        reasoningEffort: runtime.reasoningEffort,
+      }),
     },
+    ...pluginInstructionEntries(runtime.pluginInstructions),
     ...(tools ? { t3_code_tools: { kind: "application", value: tools } } : {}),
   };
+}
+
+/**
+ * Plugin text rides beside the runtime entry. Putting it inside that entry would push a long
+ * block past Codex's per-entry cap and truncate the runtime notes with it.
+ */
+function pluginInstructionEntries(
+  blocks: ReadonlyArray<PluginInstructionBlock> | undefined,
+): Record<string, V2TurnStartParams__AdditionalContextEntry> {
+  const formatted = formatPluginInstructionBlocks(blocks);
+  const values: Array<string> = [];
+  let current = "";
+  for (const block of formatted) {
+    const next = current === "" ? block : `${current}\n\n${block}`;
+    if (Buffer.byteLength(next, "utf8") <= CODEX_ADDITIONAL_CONTEXT_VALUE_MAX_BYTES) {
+      current = next;
+      continue;
+    }
+    if (current !== "") values.push(current);
+    current = block;
+  }
+  if (current !== "") values.push(current);
+  return Object.fromEntries(
+    values.map((value, index) => [
+      `t3_code_runtime_plugins_${String(index + 1).padStart(2, "0")}`,
+      { kind: "application" as const, value },
+    ]),
+  );
 }

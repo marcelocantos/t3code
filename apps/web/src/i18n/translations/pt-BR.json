@@ -774,6 +774,7 @@
   "4e7114bf69aa39fd": "Running at {host}",
   "d4f72afb1847aae6": "{name} now also asks to show a sidebar panel that sees all your projects. Allow it?",
   "474925e1d4604879": "{name} now also asks to show cards for links in chat. Allow it?",
+  "4d011e52bb04f899": "{name} now also asks to add a short instruction to the agent prompt. Allow it?",
   "116d0ff6c1ec581c": "Enabled",
   "fead4773e5d34edf": "Enabled · not running",
   "d917a8b0f8619f51": "{name} is now running at {discovered}, not {current}. Switch to it?",

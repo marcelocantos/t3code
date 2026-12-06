@@ -12,14 +12,19 @@ import type * as Scope from "effect/Scope";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import type { PluginDiscoveryActionInput, PluginDiscoverySnapshot } from "@t3tools/contracts";
+import { buildRuntimeInstructions } from "@t3tools/provider-core/server/runtimeInstructions";
 import * as ServerConfig from "../config.ts";
 import * as PluginDiscovery from "./PluginDiscovery.ts";
 
 interface Service {
   readonly baseUrl: string;
   readonly stop: Effect.Effect<void>;
-  /** Change the scopes (and link prefixes) the probe declares from now on. */
-  readonly declare: (scopes: ReadonlyArray<string>, links?: ReadonlyArray<unknown>) => void;
+  /** Change the scopes, link prefixes and instruction the probe declares from now on. */
+  readonly declare: (
+    scopes: ReadonlyArray<string>,
+    links?: ReadonlyArray<unknown>,
+    instructions?: unknown,
+  ) => void;
 }
 
 /** Link prefixes a test service may declare. */
@@ -38,12 +43,18 @@ const startService = (
   Effect.promise(async (): Promise<Service> => {
     let declared = scopes;
     let linked: ReadonlyArray<unknown> | undefined;
+    let instructions: unknown;
     const server = NodeHttp.createServer((_request, response) =>
-      response
-        .writeHead(200, { "content-type": "application/json" })
-        .end(
-          JSON.stringify({ protocol: 1, id: identity(id), name, scopes: declared, links: linked }),
-        ),
+      response.writeHead(200, { "content-type": "application/json" }).end(
+        JSON.stringify({
+          protocol: 1,
+          id: identity(id),
+          name,
+          scopes: declared,
+          links: linked,
+          instructions,
+        }),
+      ),
     );
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
     const address = server.address();
@@ -51,9 +62,10 @@ const startService = (
     return {
       baseUrl: `http://127.0.0.1:${address.port}${path}`,
       stop: Effect.promise(() => new Promise<void>((resolve) => server.close(() => resolve()))),
-      declare: (next, nextLinks) => {
+      declare: (next, nextLinks, nextInstructions) => {
         declared = next;
         linked = nextLinks;
+        instructions = nextInstructions;
       },
     };
   });
@@ -325,6 +337,106 @@ test(
           assert.deepEqual(narrowed._tag === "Some" ? scopesOf(narrowed.value) : [], [
             "environment",
           ]);
+        }),
+      );
+    }),
+  ),
+);
+
+test(
+  "an enabled plugin's instruction is in the prompt, and a disabled plugin's is absent",
+  withEnvironment(({ advertise, start }) =>
+    Effect.gen(function* () {
+      const first = "Alpha instruction one.";
+      const second = "Alpha instruction two.";
+      const hidden = "Beta instruction stays out.";
+      const alpha = yield* runningService("alpha", "Alpha", undefined, ["thread"]);
+      const beta = yield* runningService("beta", "Beta", undefined, ["instructions"]);
+      beta.declare(["instructions"], undefined, hidden);
+      yield* advertise("1", "github.com/acme/alpha", "Alpha", alpha.baseUrl);
+      yield* advertise("1", "github.com/acme/beta", "Beta", beta.baseUrl);
+      yield* start(
+        Effect.gen(function* () {
+          const discovery = yield* PluginDiscovery.PluginDiscovery;
+          const prompt = () =>
+            discovery
+              .instructionBlocks()
+              .pipe(
+                Effect.map((blocks) =>
+                  buildRuntimeInstructions({ harness: "Codex", pluginInstructions: blocks }),
+                ),
+              );
+          const textOf = (value: PluginDiscovery.EffectivePluginConfigs) =>
+            value.configs.find((config) => config.id === identity("alpha"))?.instructions;
+          const configs = yield* Queue.unbounded<PluginDiscovery.EffectivePluginConfigs>();
+          yield* discovery.configs.pipe(
+            Stream.runForEach((value) => Queue.offer(configs, value)),
+            Effect.forkScoped,
+          );
+          yield* discovery.snapshots.pipe(Stream.runDrain, Effect.forkScoped);
+          yield* until(discovery, (snapshot) => item(snapshot, identity("beta")) !== undefined);
+          const enable = {
+            action: "enable" as const,
+            id: identity("alpha"),
+            baseUrl: alpha.baseUrl,
+          };
+          yield* discovery.act(enable);
+
+          alpha.declare(["thread", "instructions"], undefined, first);
+          yield* advertise("2", "github.com/acme/alpha", "Alpha", alpha.baseUrl);
+          const pending = yield* until(
+            discovery,
+            (snapshot) => item(snapshot, identity("alpha"))?.pendingScopes !== undefined,
+          );
+          assert.deepEqual(item(pending, identity("alpha"))?.pendingScopes, ["instructions"]);
+          const held = yield* firstConfigs(discovery);
+          assert.equal(held.pipe(Option.map(textOf), Option.getOrUndefined), undefined);
+          assert.notInclude(yield* prompt(), first);
+          assert.notInclude(yield* prompt(), hidden);
+
+          yield* discovery.act(enable);
+          const allowed = yield* Stream.fromQueue(configs).pipe(
+            Stream.filter((value) => textOf(value) === first),
+            Stream.runHead,
+          );
+          assert.equal(allowed._tag, "Some");
+          const shown = yield* prompt();
+          assert.include(
+            shown,
+            `<plugin_instructions id="${identity("alpha")}">\n${first}\n</plugin_instructions>`,
+          );
+          assert.notInclude(shown, hidden);
+
+          alpha.declare(["thread", "instructions"], undefined, second);
+          yield* advertise("3", "github.com/acme/alpha", "Alpha", alpha.baseUrl);
+          const updated = yield* Stream.fromQueue(configs).pipe(
+            Stream.filter((value) => textOf(value) === second),
+            Stream.runHead,
+          );
+          assert.equal(updated._tag, "Some");
+          const consent = yield* discovery.snapshots.pipe(Stream.runHead);
+          assert.equal(
+            item(consent._tag === "Some" ? consent.value : undefined, identity("alpha"))
+              ?.pendingScopes,
+            undefined,
+          );
+          const revised = yield* prompt();
+          assert.include(revised, second);
+          assert.notInclude(revised, first);
+
+          yield* discovery.act({ action: "disable", id: identity("alpha") });
+          const disabled = yield* Stream.fromQueue(configs).pipe(
+            Stream.filter((value) =>
+              value.configs.every((config) => config.id !== identity("alpha")),
+            ),
+            Stream.runHead,
+          );
+          assert.equal(disabled._tag, "Some");
+          const quiet = yield* prompt();
+          assert.notInclude(quiet, first);
+          assert.notInclude(quiet, second);
+          assert.notInclude(quiet, hidden);
+          assert.notInclude(quiet, "plugin_instructions");
         }),
       );
     }),

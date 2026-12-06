@@ -15,9 +15,12 @@ import {
   DiscoveredPluginId,
   PanelPluginConfig,
   PluginDiscoveryActionError,
+  PluginInstructionText,
   PluginLinkPatterns,
   PluginCompletionSources,
   PluginPanelScopes,
+  pluginInstructionBlocks,
+  type PluginInstructionBlock,
   type PluginPanelScope,
   type PluginDiscoveryActionInput,
   type PluginDiscoveryItem,
@@ -54,6 +57,8 @@ const Decision = Schema.Struct({
   links: Schema.optional(PluginLinkPatterns),
   /** Completion sources the probe last declared; the `completions` scope gates them. */
   completions: Schema.optional(PluginCompletionSources),
+  /** Prompt text the probe last declared; the `instructions` scope gates it, not a second consent. */
+  instructions: Schema.optional(PluginInstructionText),
 });
 type Decision = typeof Decision.Type;
 const DecisionFile = Schema.Struct({
@@ -155,6 +160,9 @@ function effectiveConfigs(state: State): EffectivePluginConfigs {
       ...(decision.scopes ? { scopes: decision.scopes } : {}),
       ...(decision.links ? { links: decision.links } : {}),
       ...(decision.completions ? { completions: decision.completions } : {}),
+      ...(decision.scopes?.includes("instructions") && decision.instructions
+        ? { instructions: decision.instructions }
+        : {}),
     });
   }
   return { configs: [...state.manual.configs, ...discovered], error: state.manual.error };
@@ -200,17 +208,24 @@ function withLiveScopes(
     if (
       sameJson(scopes, decision.scopes ?? DEFAULT_SCOPES) &&
       sameJson(live.links, decision.links) &&
-      sameJson(live.completions, decision.completions)
+      sameJson(live.completions, decision.completions) &&
+      sameJson(live.instructions, decision.instructions)
     )
       return decision;
     changed = true;
-    const { links: _previous, completions: _previousCompletions, ...rest } = decision;
+    const {
+      links: _previous,
+      completions: _previousCompletions,
+      instructions: _previousInstructions,
+      ...rest
+    } = decision;
     return {
       ...rest,
       scopes,
       approvedScopes: approved,
       ...(live.links ? { links: live.links } : {}),
       ...(live.completions ? { completions: live.completions } : {}),
+      ...(live.instructions ? { instructions: live.instructions } : {}),
     };
   });
   return changed ? next : undefined;
@@ -226,6 +241,8 @@ export class PluginDiscovery extends Context.Service<
     ) => Effect.Effect<void, PluginDiscoveryActionError>;
     /** Hand-written plus user-enabled plugin configurations, now and whenever they change. */
     readonly configs: Stream.Stream<EffectivePluginConfigs>;
+    /** Prompt blocks of enabled plugins whose `instructions` scope the user has allowed. */
+    readonly instructionBlocks: () => Effect.Effect<ReadonlyArray<PluginInstructionBlock>>;
   }
 >()("t3/plugins/PluginDiscovery") {}
 
@@ -372,6 +389,7 @@ const makeWith = Effect.fn("PluginDiscovery.make")(function* (manifestDirectory:
               const scopes = live ? live.scopes : existing?.scopes;
               const links = live ? live.links : existing?.links;
               const completions = live ? live.completions : existing?.completions;
+              const instructions = live ? live.instructions : existing?.instructions;
               next = replace({
                 id: input.id,
                 name: live?.name ?? existing?.name ?? input.id,
@@ -380,6 +398,7 @@ const makeWith = Effect.fn("PluginDiscovery.make")(function* (manifestDirectory:
                 ...(scopes ? { scopes, approvedScopes: scopes } : {}),
                 ...(links ? { links } : {}),
                 ...(completions ? { completions } : {}),
+                ...(instructions ? { instructions } : {}),
               });
               break;
             }
@@ -445,7 +464,12 @@ const makeWith = Effect.fn("PluginDiscovery.make")(function* (manifestDirectory:
     ),
   );
 
-  return PluginDiscovery.of({ snapshots, act, configs });
+  const instructionBlocks = () =>
+    SubscriptionRef.get(state).pipe(
+      Effect.map((current) => pluginInstructionBlocks(effectiveConfigs(current).configs)),
+    );
+
+  return PluginDiscovery.of({ snapshots, act, configs, instructionBlocks });
 });
 
 export const layerFromDirectory = (manifestDirectory: string) =>

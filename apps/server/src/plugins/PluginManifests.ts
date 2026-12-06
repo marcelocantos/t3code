@@ -3,6 +3,7 @@ import * as NodeFS from "node:fs";
 import * as NodeHttp from "node:http";
 import * as NodePath from "node:path";
 import {
+  acceptPluginInstruction,
   PluginCompletionSource,
   PluginIdentity,
   PluginLinkPattern,
@@ -53,6 +54,8 @@ const ProbeResponse = Schema.Struct({
   completions: Schema.optional(
     Schema.Array(Schema.Unknown).check(Schema.isMaxLength(MAX_COMPLETIONS)),
   ),
+  // Unknown, not a string: a bad instruction drops only itself, the way a bad link prefix does.
+  instructions: Schema.optional(Schema.Unknown),
 });
 const isPluginIdentity = Schema.is(PluginIdentity);
 const isPluginPanelScope = Schema.is(PluginPanelScope);
@@ -73,6 +76,8 @@ export interface PluginCandidate {
   readonly links?: ReadonlyArray<PluginLinkPatternType>;
   /** Completion sources the probe declared, effective only with the `completions` scope. */
   readonly completions?: ReadonlyArray<PluginCompletionSourceType>;
+  /** Prompt text the probe declared, effective only with the `instructions` scope. */
+  readonly instructions?: string;
 }
 
 /**
@@ -224,6 +229,10 @@ function probePlugin(candidate: PluginCandidate): Promise<PluginCandidate | unde
             const linkIds = new Set(links?.map((link) => link.id));
             const completions = body.value.completions?.filter(isPluginCompletionSource);
             const completionIds = new Set(completions?.map((source) => source.id));
+            const instructions =
+              typeof body.value.instructions === "string"
+                ? acceptPluginInstruction(body.value.instructions)
+                : undefined;
             settle({
               ...candidate,
               ...(scopes ? { scopes } : {}),
@@ -231,6 +240,7 @@ function probePlugin(candidate: PluginCandidate): Promise<PluginCandidate | unde
               ...(completions && completions.length > 0 && completionIds.size === completions.length
                 ? { completions }
                 : {}),
+              ...(instructions ? { instructions } : {}),
             });
           });
           response.on("error", () => settle(undefined));

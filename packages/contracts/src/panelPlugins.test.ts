@@ -2,9 +2,12 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Schema from "effect/Schema";
 
 import {
+  PLUGIN_INSTRUCTIONS_MAX_BYTES,
   PluginCompletionMatch,
   PluginLinkPrefix,
+  acceptPluginInstruction,
   pluginCompletionTargets,
+  pluginInstructionBlocks,
   pluginLinkScheme,
 } from "./panelPlugins.ts";
 
@@ -91,5 +94,45 @@ describe("pluginCompletionTargets", () => {
     expect(targetsFor("@", "target:10")).toEqual([true, ["target:10"]]);
     expect(targetsFor("@", "target:")).toEqual([true, ["target:"]]);
     expect(targetsFor("@", "other://10")).toEqual([false, []]);
+  });
+});
+
+describe("acceptPluginInstruction", () => {
+  it("keeps a short paragraph and strips control characters", () => {
+    expect(acceptPluginInstruction("  hello \t\r\n world \u0007")).toBe("hello \t\n world");
+    expect(acceptPluginInstruction("kept\u0000words")).toBe("keptwords");
+  });
+
+  it("rejects empty, over-long and angle-bracket text", () => {
+    expect(acceptPluginInstruction("   \u0000\r")).toBeUndefined();
+    expect(acceptPluginInstruction("x".repeat(PLUGIN_INSTRUCTIONS_MAX_BYTES))).toBe(
+      "x".repeat(PLUGIN_INSTRUCTIONS_MAX_BYTES),
+    );
+    expect(acceptPluginInstruction("x".repeat(PLUGIN_INSTRUCTIONS_MAX_BYTES + 1))).toBeUndefined();
+    expect(
+      acceptPluginInstruction("\u0000".repeat(PLUGIN_INSTRUCTIONS_MAX_BYTES + 1)),
+    ).toBeUndefined();
+    expect(acceptPluginInstruction("has <tag>")).toBeUndefined();
+    expect(acceptPluginInstruction("has >")).toBeUndefined();
+  });
+});
+
+describe("pluginInstructionBlocks", () => {
+  it("keeps one accepted block per plugin that has the scope, in id order", () => {
+    expect(
+      pluginInstructionBlocks([
+        { id: "github.com/acme/b", scopes: ["instructions"], instructions: "from b" },
+        { id: "github.com/acme/a", scopes: ["thread"], instructions: "from a" },
+        {
+          id: "github.com/acme/c",
+          scopes: ["instructions"],
+          instructions: "x".repeat(PLUGIN_INSTRUCTIONS_MAX_BYTES + 1),
+        },
+        { id: "github.com/acme/d", scopes: ["instructions", "thread"], instructions: "from d" },
+      ]),
+    ).toEqual([
+      { id: "github.com/acme/b", text: "from b" },
+      { id: "github.com/acme/d", text: "from d" },
+    ]);
   });
 });
