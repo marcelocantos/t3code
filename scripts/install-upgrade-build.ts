@@ -107,13 +107,24 @@ const runningPid = () => {
 const isRunning = () =>
   runningPid() !== null ||
   run("osascript", ["-e", `application id "${BUNDLE_ID}" is running`]) === "true";
+// Set once this script has asked T3 to quit, so a failure afterwards can reopen it.
+let quitRequested = false;
 async function quitApp() {
   if (!isRunning()) return;
   console.log("Quitting T3 Code…");
+  quitRequested = true;
   tryRun("osascript", ["-e", `tell application id "${BUNDLE_ID}" to quit`]);
   const deadline = Date.now() + QUIT_TIMEOUT_MS;
   while (isRunning()) {
-    if (Date.now() > deadline) fail("T3 Code did not quit. Quit it yourself and run again.");
+    if (Date.now() > deadline) {
+      const pid = runningPid();
+      const process = pid === null ? null : tryRun("ps", ["-o", "lstart=,command=", "-p", pid]);
+      fail(
+        `T3 Code did not quit. LaunchServices pid: ${pid ?? "none"}` +
+          (process ? ` (${process})` : "") +
+          `; AppleScript says running: ${tryRun("osascript", ["-e", `application id "${BUNDLE_ID}" is running`])}.`,
+      );
+    }
     await wait(POLL_MS);
   }
   // Its backend and helpers exit after the app does.
@@ -291,4 +302,14 @@ try {
   if (!(error instanceof InstallError)) throw error;
   console.error(`install-upgrade-build: ${error.message}`);
   process.exitCode = 1;
+  // Never leave the owner without T3 because this script gave up after quitting it.
+  NodeFS.rmSync(NodePath.join("/Applications", `${APP_NAME}.installing`), {
+    recursive: true,
+    force: true,
+  });
+  const app = installedApp();
+  if (quitRequested && !isRunning() && app !== undefined) {
+    console.error(`Reopening ${app}.`);
+    launchApp(app);
+  }
 }
