@@ -46,6 +46,28 @@ describe("mergeProviderInstanceEnvironment", () => {
     ),
   );
 
+  it.effect("drops an agent identity the server inherited, keeping configured values", () =>
+    Effect.gen(function* () {
+      const baseEnv = {
+        PATH: "/usr/bin",
+        T3CODE_THREAD_ID: "installing-thread",
+        T3_ACP_MCP_ENDPOINT: "http://127.0.0.1:1/mcp",
+        CLAUDE_CODE_SESSION_ID: "installing-session",
+        CLAUDE_CODE_CHILD_NOTES_DIR: "/tmp/notes",
+      };
+
+      expect(yield* mergeProviderInstanceEnvironment(undefined, baseEnv)).toEqual({
+        PATH: "/usr/bin",
+      });
+      expect(
+        yield* mergeProviderInstanceEnvironment(
+          [{ name: "CLAUDE_EFFORT", value: "high", sensitive: false }],
+          baseEnv,
+        ),
+      ).toEqual({ PATH: "/usr/bin", CLAUDE_EFFORT: "high" });
+    }),
+  );
+
   it.effect("leaves inherited provider homes unchanged", () =>
     Effect.gen(function* () {
       const baseEnv = { CODEX_HOME: "~/.codex", CLAUDE_CONFIG_DIR: "~\\.claude" };
