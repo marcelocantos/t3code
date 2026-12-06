@@ -55,6 +55,25 @@ const tryRun = (command: string, args: ReadonlyArray<string>): string | null => 
     return null;
   }
 };
+// `open` hands the caller's environment to the app it launches. Inherited from an agent's
+// shell, variables like T3CODE_THREAD_ID would reach every agent the app starts afterwards.
+const LAUNCH_ENV_KEYS = [
+  "HOME",
+  "USER",
+  "LOGNAME",
+  "SHELL",
+  "TMPDIR",
+  "LANG",
+  "__CF_USER_TEXT_ENCODING",
+];
+const launchApp = (app: string) => {
+  const env: Record<string, string> = { PATH: "/usr/bin:/bin:/usr/sbin:/sbin" };
+  for (const key of LAUNCH_ENV_KEYS) {
+    const value = process.env[key];
+    if (value !== undefined) env[key] = value;
+  }
+  NodeChildProcess.execFileSync("open", [app], { env });
+};
 class InstallError extends Error {}
 const fail = (message: string): never => {
   throw new InstallError(message);
@@ -172,7 +191,7 @@ async function rollback(backup: string) {
   console.log(
     `Restored the app and state from ${backup}; what the failed build wrote is in ${failed}.`,
   );
-  run("open", [restored]);
+  launchApp(restored);
 }
 
 async function install(dmg: string) {
@@ -242,7 +261,7 @@ async function install(dmg: string) {
   } catch (error) {
     NodeFS.renameSync(APP, staged);
     NodeFS.renameSync(saved, current);
-    run("open", [current]);
+    launchApp(current);
     throw error;
   }
   // LaunchServices would otherwise relaunch the old copy in the backup by its bundle id.
@@ -253,7 +272,7 @@ async function install(dmg: string) {
   console.log(
     `Launching ${version}. The first launch migrates the database, which can take minutes.`,
   );
-  run("open", [APP]);
+  launchApp(APP);
   if (await waitForBackend(version)) {
     console.log(`T3 Code+ ${version} is running. The previous app and state are in ${backup}.`);
     return;
