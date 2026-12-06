@@ -803,7 +803,10 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   Layer.provideMerge(SecretResolver.layer),
   // Above the settings it writes when a theme is applied.
   Layer.provideMerge(EnvironmentTheme.layer),
-  Layer.provideMerge(layerServerSettings),
+  // PluginDiscovery is nested so this pipe stays within Effect's 20-argument limit. It is the same
+  // layer PanelPlugins already builds, so the session manager reads the instance the scanner updates.
+  (layer) =>
+    layer.pipe(Layer.provideMerge(layerServerSettings), Layer.provideMerge(PluginDiscovery.layer)),
   Layer.provideMerge(layerSourceControlProviderRegistry),
   Layer.provideMerge(layerGit),
   Layer.provideMerge(layerVcs),

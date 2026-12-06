@@ -11,11 +11,19 @@ const Tone = Schema.Literals(["default", "muted", "info", "success", "warning", 
 /**
  * What a plugin serves. `thread` panels sit in a thread's details and are scoped to its workspace.
  * `environment` panels sit in the left sidebar and see every project of the environment. `links`
- * shows the plugin's cards for chat links matching its declared patterns.
+ * shows the plugin's cards for chat links matching its declared patterns. `completions` suggests
+ * composer entries. `instructions` adds one block to the agent system prompt.
  */
-export const PluginPanelScope = Schema.Literals(["thread", "environment", "links", "completions"]);
+export const PluginPanelScope = Schema.Literals([
+  "thread",
+  "environment",
+  "links",
+  "completions",
+  "instructions",
+]);
 export type PluginPanelScope = typeof PluginPanelScope.Type;
-export const PluginPanelScopes = Schema.Array(PluginPanelScope).check(Schema.isMaxLength(4));
+/** The probe accepts eight names; only the known ones are stored. */
+export const PluginPanelScopes = Schema.Array(PluginPanelScope).check(Schema.isMaxLength(8));
 
 /** Schemes a plugin cannot claim: the web's, the browser's dangerous ones, and T3's own. */
 const RESERVED_LINK_SCHEMES = new Set([
@@ -135,6 +143,59 @@ export const PluginCompletionSources = Schema.Array(PluginCompletionSource).chec
   Schema.isMaxLength(8),
 );
 
+/**
+ * One instruction block, measured after control characters are removed. Codex keeps each
+ * additional-context entry under 4,000 bytes, and this block is one of them.
+ */
+export const PLUGIN_INSTRUCTIONS_MAX_BYTES = 1_024;
+const textEncoder = new TextEncoder();
+// Newline and tab stay, so a block can be a short paragraph. Every other control, and the
+// Unicode line separators, would let the text break out of its own lines.
+const PLUGIN_INSTRUCTION_CONTROLS =
+  /[\u0000-\u0008\u000B-\u000D\u000E-\u001F\u007F-\u009F\u2028\u2029]/g;
+
+export interface PluginInstructionBlock {
+  readonly id: string;
+  readonly text: string;
+}
+
+/**
+ * The instruction text T3 will append, or undefined when it is over-long, empty, or unsafe.
+ * Control characters are removed first. `<` and `>` are rejected so the text cannot open or
+ * close the block it is wrapped in.
+ */
+export function acceptPluginInstruction(value: string): string | undefined {
+  if (textEncoder.encode(value).length > PLUGIN_INSTRUCTIONS_MAX_BYTES) return undefined;
+  if (value.includes("<") || value.includes(">")) return undefined;
+  const text = value.replaceAll(PLUGIN_INSTRUCTION_CONTROLS, "").trim();
+  if (text.length === 0) return undefined;
+  if (textEncoder.encode(text).length > PLUGIN_INSTRUCTIONS_MAX_BYTES) return undefined;
+  return text;
+}
+
+export const PluginInstructionText = Schema.String.check(
+  Schema.isNonEmpty(),
+  Schema.isMaxLength(PLUGIN_INSTRUCTIONS_MAX_BYTES),
+  Schema.makeFilter((text) => acceptPluginInstruction(text) === text),
+);
+
+/** Enabled configs that may add a prompt block, one each, in id order. */
+export function pluginInstructionBlocks(
+  configs: ReadonlyArray<{
+    readonly id: string;
+    readonly scopes?: ReadonlyArray<PluginPanelScope> | undefined;
+    readonly instructions?: string | undefined;
+  }>,
+): ReadonlyArray<PluginInstructionBlock> {
+  const blocks = configs.flatMap((config) => {
+    if (!config.scopes?.includes("instructions") || config.instructions === undefined) return [];
+    const text = acceptPluginInstruction(config.instructions);
+    return text === undefined ? [] : [{ id: config.id, text }];
+  });
+  blocks.sort((a, b) => a.id.localeCompare(b.id));
+  return blocks;
+}
+
 export const PanelPluginConfig = Schema.Struct({
   id: Id,
   connection: Schema.Union([
@@ -151,6 +212,8 @@ export const PanelPluginConfig = Schema.Struct({
   links: Schema.optional(PluginLinkPatterns),
   /** Composer completion sources; used only with the `completions` scope. */
   completions: Schema.optional(PluginCompletionSources),
+  /** Agent prompt text; used only with the `instructions` scope. One block. */
+  instructions: Schema.optional(PluginInstructionText),
 });
 export type PanelPluginConfig = typeof PanelPluginConfig.Type;
 

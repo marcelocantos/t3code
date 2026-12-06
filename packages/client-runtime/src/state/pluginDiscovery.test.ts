@@ -38,6 +38,18 @@ describe("plugin discovery choices", () => {
     ]);
   });
 
+  it("asks before an enabled plugin adds an agent instruction", () => {
+    const widened = item({ state: "enabled", pendingScopes: ["instructions"] });
+    expect(describePluginDiscoveryItem(widened)).toBe(
+      "Example now also asks to add a short instruction to the agent prompt. Allow it?",
+    );
+    expect(
+      describePluginDiscoveryItem(
+        item({ state: "enabled", pendingScopes: ["links", "instructions"] }),
+      ),
+    ).toContain("cards for links");
+  });
+
   it("asks before an enabled plugin widens to every project, at the approved endpoint", () => {
     const widened = item({ state: "enabled", pendingScopes: ["environment"] });
     expect(pluginNeedsDecision(widened)).toBe(true);

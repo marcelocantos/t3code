@@ -19,6 +19,7 @@ import {
   type RunId,
   ThreadId,
   type OrchestrationV2TurnItem,
+  type PluginInstructionBlock,
   type ProviderThreadId,
   type ProviderTurnId,
 } from "@t3tools/contracts";
@@ -55,6 +56,7 @@ import { ProviderWorkspaceMissingError } from "../provider/Errors.ts";
 import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.ts";
 import * as ProjectService from "../project/ProjectService.ts";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
+import * as PluginDiscovery from "../plugins/PluginDiscovery.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
@@ -503,6 +505,29 @@ export const layerWithOptions = (
             Effect.map((settings) => settings.agentFeedback.mode),
             Effect.orElseSucceed(() => "off" as const),
           );
+      // Read per turn. Absent in tests that mock discovery as an empty service, and a read
+      // failure leaves the prompt without plugin text rather than failing the turn.
+      const pluginDiscovery = yield* Effect.serviceOption(PluginDiscovery.PluginDiscovery);
+      const pluginInstructions = Option.match(pluginDiscovery, {
+        onNone: () => Effect.succeed([] as ReadonlyArray<PluginInstructionBlock>),
+        onSome: (service) => {
+          const read = (service as { instructionBlocks?: unknown }).instructionBlocks;
+          if (typeof read !== "function")
+            return Effect.succeed([] as ReadonlyArray<PluginInstructionBlock>);
+          return (read as PluginDiscovery.PluginDiscovery["Service"]["instructionBlocks"])().pipe(
+            Effect.orElseSucceed(() => [] as ReadonlyArray<PluginInstructionBlock>),
+          );
+        },
+      });
+      const withPluginInstructions = <A extends object>(input: A) =>
+        pluginInstructions.pipe(
+          Effect.map((blocks) => {
+            const { pluginInstructions: _existing, ...rest } = input as A & {
+              pluginInstructions?: ReadonlyArray<PluginInstructionBlock>;
+            };
+            return blocks.length === 0 ? rest : { ...rest, pluginInstructions: blocks };
+          }),
+        );
       const agentAccessSettings = Effect.fn("ProviderSessionManagerV2.agentAccessSettings")(
         function* (threadId: ThreadId) {
           if (Option.isNone(serverSettings)) return { browser: true, device: false };
@@ -2739,7 +2764,11 @@ export const layerWithOptions = (
           startTurn: (input) =>
             busyTurn(input, () =>
               agentFeedbackMode.pipe(
-                Effect.flatMap((agentFeedback) => runtime.startTurn({ ...input, agentFeedback })),
+                Effect.flatMap((agentFeedback) =>
+                  withPluginInstructions({ ...input, agentFeedback }).pipe(
+                    Effect.flatMap((turn) => runtime.startTurn(turn)),
+                  ),
+                ),
                 turnMetrics("send", input.modelSelection.model),
               ),
             ),
@@ -2748,7 +2777,8 @@ export const layerWithOptions = (
             : {
                 resumeTurn: (input: ProviderAdapter.ProviderAdapterV2ResumeTurnInput) =>
                   busyTurn(input, () =>
-                    runtime.resumeTurn!(input).pipe(
+                    withPluginInstructions(input).pipe(
+                      Effect.flatMap((turn) => runtime.resumeTurn!(turn)),
                       turnMetrics("resume", input.modelSelection.model),
                     ),
                   ),
@@ -2758,7 +2788,8 @@ export const layerWithOptions = (
             : {
                 compactThread: (input: ProviderAdapter.ProviderAdapterV2TurnInput) =>
                   busyTurn(input, () =>
-                    runtime.compactThread!(input).pipe(
+                    withPluginInstructions(input).pipe(
+                      Effect.flatMap((turn) => runtime.compactThread!(turn)),
                       turnMetrics("compact", input.modelSelection.model),
                     ),
                   ),
