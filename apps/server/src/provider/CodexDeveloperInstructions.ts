@@ -60,12 +60,11 @@ export function buildCodexAdditionalContext(
     ),
     t3_code_runtime: {
       kind: "application",
+      // Plugin text is a separate entry. Spreading it into this one would share Codex's cap.
       value: buildRuntimeInstructions({
         harness: "Codex",
-        agentFeedback: runtime.agentFeedback,
-        model: runtime.model,
-        modelName: runtime.modelName,
-        reasoningEffort: runtime.reasoningEffort,
+        ...runtime,
+        pluginInstructions: undefined,
       }),
     },
     ...pluginInstructionEntries(runtime.pluginInstructions),
