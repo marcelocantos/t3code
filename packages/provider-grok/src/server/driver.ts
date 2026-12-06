@@ -232,6 +232,14 @@ export const GrokDriver: ProviderDriver<GrokSettings, GrokDriverEnv, Path.Path> 
       Effect.provideService(SecureRandom.SecureRandom, random),
       Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
     );
+    // The health check above starts the CLI. This read is the billing GET alone, so a ready
+    // provider can keep the usage meter current without that process.
+    const checkUsageLimits = readGrokAccount(processEnv).pipe(
+      Effect.map(({ usageLimits }) => usageLimits),
+      Effect.provideService(HttpClient.HttpClient, httpClient),
+      Effect.provideService(FileSystem.FileSystem, fileSystem),
+      Effect.provideService(Path.Path, path),
+    );
 
     const snapshotSettings = yield* makeProviderSnapshotSettingsSource(effectiveConfig);
     const snapshot = yield* makeManagedServerProvider<ProviderSnapshotSettings<GrokSettings>>({
@@ -240,8 +248,11 @@ export const GrokDriver: ProviderDriver<GrokSettings, GrokDriverEnv, Path.Path> 
       streamSettings: snapshotSettings.streamSettings,
       haveSettingsChanged: haveProviderSnapshotSettingsChanged,
       // Each check starts the Grok CLI four times. A ready instance is rechecked on refresh or a
-      // settings change; only an unhealthy one keeps polling until it recovers.
+      // settings change; only an unhealthy one keeps polling until it recovers. Usage keeps its
+      // own interval via checkUsageLimits.
       refreshOnInterval: (snapshot) => snapshot.status !== "ready",
+      refreshUsageOnInterval: true,
+      checkUsageLimits,
       initialSnapshot: (settings) =>
         buildInitialGrokProviderSnapshot(settings.provider).pipe(Effect.map(stampIdentity)),
       checkProvider,
