@@ -55,6 +55,27 @@ const tryRun = (command: string, args: ReadonlyArray<string>): string | null => 
     return null;
   }
 };
+// `open` hands the caller's environment to the app it launches. Inherited from an agent's
+// shell, variables like T3CODE_THREAD_ID would reach every agent the app starts afterwards.
+const LAUNCH_ENV_KEYS = [
+  "HOME",
+  "USER",
+  "LOGNAME",
+  "SHELL",
+  "TMPDIR",
+  "LANG",
+  "__CF_USER_TEXT_ENCODING",
+];
+const launchApp = (app: string) => {
+  const env: Record<string, string> = { PATH: "/usr/bin:/bin:/usr/sbin:/sbin" };
+  for (const key of LAUNCH_ENV_KEYS) {
+    const value = process.env[key];
+    if (value !== undefined) env[key] = value;
+  }
+  NodeChildProcess.execFileSync("open", [app], { env });
+};
+// `::step` lines become the checklist on a cv job's status page; elsewhere they read as progress.
+const step = (text: string) => console.log(`::step ${text}`);
 class InstallError extends Error {}
 const fail = (message: string): never => {
   throw new InstallError(message);
@@ -88,13 +109,24 @@ const runningPid = () => {
 const isRunning = () =>
   runningPid() !== null ||
   run("osascript", ["-e", `application id "${BUNDLE_ID}" is running`]) === "true";
+// Set once this script has asked T3 to quit, so a failure afterwards can reopen it.
+let quitRequested = false;
 async function quitApp() {
   if (!isRunning()) return;
-  console.log("Quitting T3 Code…");
+  step("Quitting T3 Code");
+  quitRequested = true;
   tryRun("osascript", ["-e", `tell application id "${BUNDLE_ID}" to quit`]);
   const deadline = Date.now() + QUIT_TIMEOUT_MS;
   while (isRunning()) {
-    if (Date.now() > deadline) fail("T3 Code did not quit. Quit it yourself and run again.");
+    if (Date.now() > deadline) {
+      const pid = runningPid();
+      const process = pid === null ? null : tryRun("ps", ["-o", "lstart=,command=", "-p", pid]);
+      fail(
+        `T3 Code did not quit. LaunchServices pid: ${pid ?? "none"}` +
+          (process ? ` (${process})` : "") +
+          `; AppleScript says running: ${tryRun("osascript", ["-e", `application id "${BUNDLE_ID}" is running`])}.`,
+      );
+    }
     await wait(POLL_MS);
   }
   // Its backend and helpers exit after the app does.
@@ -172,7 +204,7 @@ async function rollback(backup: string) {
   console.log(
     `Restored the app and state from ${backup}; what the failed build wrote is in ${failed}.`,
   );
-  run("open", [restored]);
+  launchApp(restored);
 }
 
 async function install(dmg: string) {
@@ -196,7 +228,7 @@ async function install(dmg: string) {
     if (order < 0 || (order === 0 && !values["allow-same-version"]))
       fail(`${dmg} is ${version}; ${installed} is installed.`);
     NodeFS.rmSync(staged, { recursive: true, force: true });
-    console.log(`Copying ${version} beside the installed ${installed}…`);
+    step(`Copying ${version} beside the installed ${installed}`);
     run("ditto", [source, staged]);
   } finally {
     tryRun("hdiutil", ["detach", mount]);
@@ -220,15 +252,18 @@ async function install(dmg: string) {
   // nothing runs, and check again afterwards.
   for (let attempt = 1; ; attempt++) {
     await quitApp();
-    console.log(`Backing up ${installed} and its state to ${backup}…`);
+    step(`Backing up ${installed} and its state to ${backup}`);
     cloneState(backup);
     if (!isRunning()) break;
     if (attempt === 3)
       fail("T3 Code keeps being relaunched during the backup. Find what opens it.");
     console.log("The app was relaunched during the backup; quitting it and backing up again.");
   }
+  step(`Installing ${version} as ${APP}`);
   const saved = NodePath.join(backup, NodePath.basename(current));
-  NodeFS.renameSync(current, saved);
+  // A clone, not a move: a pinned Dock icon follows a moved app, and would open the backup.
+  run("cp", ["-Rc", current, saved]);
+  NodeFS.rmSync(current, { recursive: true, force: true });
   // Another app with this name, such as the retired side-by-side build, would block the rename.
   if (NodeFS.existsSync(APP)) {
     const displaced = NodePath.join(backup, "displaced");
@@ -242,7 +277,7 @@ async function install(dmg: string) {
   } catch (error) {
     NodeFS.renameSync(APP, staged);
     NodeFS.renameSync(saved, current);
-    run("open", [current]);
+    launchApp(current);
     throw error;
   }
   // LaunchServices would otherwise relaunch the old copy in the backup by its bundle id.
@@ -250,12 +285,10 @@ async function install(dmg: string) {
 
   // `open` would only bring forward a copy that is already running.
   await quitApp();
-  console.log(
-    `Launching ${version}. The first launch migrates the database, which can take minutes.`,
-  );
-  run("open", [APP]);
+  step(`Launching ${version}; the first launch migrates the database, which can take minutes`);
+  launchApp(APP);
   if (await waitForBackend(version)) {
-    console.log(`T3 Code+ ${version} is running. The previous app and state are in ${backup}.`);
+    step(`T3 Code+ ${version} is running. The previous app and state are in ${backup}`);
     return;
   }
   fail(
@@ -272,4 +305,14 @@ try {
   if (!(error instanceof InstallError)) throw error;
   console.error(`install-upgrade-build: ${error.message}`);
   process.exitCode = 1;
+  // Never leave the owner without T3 because this script gave up after quitting it.
+  NodeFS.rmSync(NodePath.join("/Applications", `${APP_NAME}.installing`), {
+    recursive: true,
+    force: true,
+  });
+  const app = installedApp();
+  if (quitRequested && !isRunning() && app !== undefined) {
+    step(`Reopening ${app}`);
+    launchApp(app);
+  }
 }

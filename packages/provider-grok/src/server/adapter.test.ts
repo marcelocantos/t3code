@@ -297,3 +297,49 @@ it.effect("a steer reaches Grok as an interjection that carries its images", () 
     assert.strictEqual(refused._tag, "AcpRequestError");
   }),
 );
+
+it.live("Grok's own shell commands carry the session's thread id, not the server's", () =>
+  Effect.gen(function* () {
+    const fileSystem = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const directory = yield* fileSystem.makeTempDirectoryScoped({ prefix: "t3-grok-env-" });
+    const environmentPath = path.join(directory, "environment");
+    const grokPath = path.join(directory, "grok");
+    yield* fileSystem.writeFileString(grokPath, `#!/bin/sh\nenv > '${environmentPath}'\n`);
+    yield* fileSystem.chmod(grokPath, 0o755);
+    const flavor = makeGrokAcpAdapterFlavor(
+      {
+        instanceId,
+        settings: { ...DEFAULT_GROK_SETTINGS, binaryPath: grokPath },
+        environment: { PATH: "/usr/bin:/bin", T3CODE_THREAD_ID: "server-thread" },
+        hostPlatform: yield* HostProcess.Platform,
+        selfInvocation: yield* resolveSelfInvocation(),
+      },
+      "/home/ada",
+    );
+
+    yield* flavor
+      .makeRuntime({
+        cwd: directory,
+        runtimePolicy: ProviderAdapter.ProviderAdapterV2RuntimePolicy.make({
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          cwd: directory,
+        }),
+        mcpServers: [],
+        processEnvironment: { T3CODE_THREAD_ID: "grok-thread" },
+        clientCapabilities: {},
+        clientInfo: { name: "t3-code", version: "0.0.0" },
+        protocolLogging: { logIncoming: false, logOutgoing: false, logger: () => Effect.void },
+        onTermination: () => Effect.void,
+      })
+      .pipe(
+        // The fake Grok exits at once, so starting fails once it has recorded its environment.
+        Effect.flatMap((runtime) => runtime.start()),
+        Effect.exit,
+      );
+
+    const environment = yield* fileSystem.readFileString(environmentPath);
+    assert.include(environment.split("\n"), "T3CODE_THREAD_ID=grok-thread");
+  }).pipe(Effect.scoped, Effect.provide(layerTest)),
+);
