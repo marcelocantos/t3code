@@ -115,6 +115,10 @@
       "types": "./src/appImageRuntimeEnv.ts",
       "import": "./src/appImageRuntimeEnv.ts"
     },
+    "./inheritedAgentEnv": {
+      "types": "./src/inheritedAgentEnv.ts",
+      "import": "./src/inheritedAgentEnv.ts"
+    },
     "./windowsSystem": {
       "types": "./src/windowsSystem.ts",
       "import": "./src/windowsSystem.ts"

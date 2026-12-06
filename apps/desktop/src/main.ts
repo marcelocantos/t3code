@@ -1,5 +1,10 @@
 import * as MacPermissions from "./permissions/MacPermissions.ts";
 import { handleStdioError } from "./app/stdioErrors.ts";
+import { stripInheritedAgentEnvInPlace } from "@t3tools/shared/inheritedAgentEnv";
+
+// Launched from an agent's shell, the app would pass that agent's identity to the backend, every
+// agent and terminal it starts, and its own relaunches.
+stripInheritedAgentEnvInPlace(process.env);
 
 for (const stream of [process.stdout, process.stderr]) {
   stream.on("error", handleStdioError);

@@ -1,5 +1,6 @@
 import type { ProviderInstanceEnvironment } from "@t3tools/contracts";
 import { stripAppImageRuntimeEnv } from "@t3tools/shared/appImageRuntimeEnv";
+import { stripInheritedAgentEnv } from "@t3tools/shared/inheritedAgentEnv";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 
@@ -9,8 +10,9 @@ export const mergeProviderInstanceEnvironment = Effect.fn(function* (
   environment: ProviderInstanceEnvironment | undefined,
   baseEnv: NodeJS.ProcessEnv = process.env,
 ) {
-  // Commands the agent runs inherit this env; the AppImage mount's libraries would shadow the system's.
-  const hostEnv = stripAppImageRuntimeEnv(baseEnv);
+  // Commands the agent runs inherit this env; the AppImage mount's libraries would shadow the system's,
+  // and an identity T3 inherited would claim them for another thread or Claude session.
+  const hostEnv = stripInheritedAgentEnv(stripAppImageRuntimeEnv(baseEnv));
   if (!environment || environment.length === 0) {
     return hostEnv;
   }
