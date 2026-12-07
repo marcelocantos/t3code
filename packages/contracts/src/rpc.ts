@@ -57,7 +57,11 @@ import {
   PluginPanelsState,
   PluginPanelSurfaceInput,
   PluginSurface,
+  PluginThreadPostersState,
+  PluginThreadPostingError,
+  PluginThreadPostingInput,
   SubscribeEnvironmentPluginPanelsInput,
+  SubscribePluginThreadPostersInput,
   SubscribePluginPanelsInput,
 } from "./panelPlugins.ts";
 import {
@@ -778,6 +782,8 @@ export const WS_METHODS = {
   pluginCompletionsComplete: "pluginCompletions.complete",
   subscribePluginDiscovery: "subscribePluginDiscovery",
   pluginDiscoveryAct: "pluginDiscovery.act",
+  subscribePluginThreadPosters: "subscribePluginThreadPosters",
+  pluginThreadPostersSet: "pluginThreadPosters.set",
   subscribeDiscoveredLocalServers: "subscribeDiscoveredLocalServers",
   subscribeDeviceState: "subscribeDeviceState",
   subscribeServerConfig: "subscribeServerConfig",
@@ -2172,6 +2178,19 @@ const WsPluginDiscoveryActRpc = Rpc.make(WS_METHODS.pluginDiscoveryAct, {
   error: Schema.Union([PluginDiscoveryActionError, EnvironmentAuthorizationError]),
 });
 
+const WsSubscribePluginThreadPostersRpc = Rpc.make(WS_METHODS.subscribePluginThreadPosters, {
+  payload: SubscribePluginThreadPostersInput,
+  success: PluginThreadPostersState,
+  error: EnvironmentAuthorizationError,
+  stream: true,
+});
+
+const WsPluginThreadPostersSetRpc = Rpc.make(WS_METHODS.pluginThreadPostersSet, {
+  payload: PluginThreadPostingInput,
+  success: Schema.Void,
+  error: Schema.Union([PluginThreadPostingError, EnvironmentAuthorizationError]),
+});
+
 const WsSubscribeDiscoveredLocalServersRpc = Rpc.make(WS_METHODS.subscribeDiscoveredLocalServers, {
   payload: Schema.Struct({
     configuredUrls: Schema.optional(ConfiguredLocalServerUrls),
@@ -2847,6 +2866,8 @@ export const WsRpcGroup = RpcGroup.make(
   WsPluginCompletionsCompleteRpc,
   WsSubscribePluginDiscoveryRpc,
   WsPluginDiscoveryActRpc,
+  WsSubscribePluginThreadPostersRpc,
+  WsPluginThreadPostersSetRpc,
   WsSubscribeDiscoveredLocalServersRpc,
   WsDeviceConfigureRpc,
   WsDeviceListRpc,

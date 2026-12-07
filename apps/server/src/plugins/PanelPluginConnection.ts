@@ -14,6 +14,7 @@ import {
   type PluginLinkResolution,
   type PluginLinkWebCard,
   type PluginPanelSnapshot,
+  type PluginPostMessage,
   type SubscribePluginPanelsInput,
 } from "@t3tools/contracts";
 
@@ -102,6 +103,15 @@ function malformedResultId(raw: unknown): string | undefined {
   return type === "result" && typeof requestId === "string" ? requestId : undefined;
 }
 
+function malformedPost(raw: unknown): { requestId: string; deliveryId?: string } | undefined {
+  if (typeof raw !== "object" || raw === null) return undefined;
+  const { type, requestId, deliveryId } = raw as Record<string, unknown>;
+  if (type !== "post" || typeof requestId !== "string" || requestId.length > 128) return undefined;
+  return typeof deliveryId === "string" && deliveryId.length <= 128
+    ? { requestId, deliveryId }
+    : { requestId };
+}
+
 export function pluginSocketUrl(baseUrl: string): string {
   const url = new URL(baseUrl);
   if (url.username || url.password || url.hash) throw new Error("Invalid plugin URL");
@@ -126,9 +136,26 @@ export class PanelPluginConnection {
   private status: PluginPanelSnapshot["status"] = "connecting";
 
   private readonly config: PanelPluginConfig;
+  /** Receives the plugin's `post` frames; it answers each through `sendFrame`. */
+  private readonly onPost: ((frame: PluginPostMessage) => void) | undefined;
 
-  constructor(config: PanelPluginConfig) {
+  constructor(
+    config: PanelPluginConfig,
+    options?: { readonly onPost?: (frame: PluginPostMessage) => void },
+  ) {
     this.config = config;
+    this.onPost = options?.onPost;
+  }
+
+  get scopes() {
+    return this.config.scopes ?? ["thread"];
+  }
+
+  /** Sends a frame that answers nothing, such as a grant list; false while disconnected. */
+  sendFrame(frame: object): boolean {
+    if (this.socket?.readyState !== WebSocket.OPEN) return false;
+    this.socket.send(JSON.stringify(frame));
+    return true;
   }
 
   get pluginId() {
@@ -356,6 +383,19 @@ export class PanelPluginConnection {
         try {
           raw = JSON.parse(data.toString());
           const message = decodeMessage(raw);
+          if (message.type === "post") {
+            if (this.onPost) this.onPost(message);
+            else
+              this.sendFrame({
+                type: "post-result",
+                requestId: message.requestId,
+                deliveryId: message.deliveryId,
+                ok: false,
+                code: "not-allowed",
+                error: "This plugin may not post into threads.",
+              });
+            return;
+          }
           if (message.type === "result") {
             // Unknown ids are results for requests T3 already abandoned, not protocol errors.
             this.settle(
@@ -392,6 +432,18 @@ export class PanelPluginConnection {
             socket.url,
           );
         } catch {
+          // A post T3 cannot accept, such as over-long text, is refused without dropping the plugin.
+          const post = malformedPost(raw);
+          if (post !== undefined) {
+            this.sendFrame({
+              type: "post-result",
+              ...post,
+              ok: false,
+              code: "invalid",
+              error: "The post frame is malformed or its text is too long.",
+            });
+            return;
+          }
           const requestId = malformedResultId(raw);
           if (requestId !== undefined)
             this.settle(requestId, new PluginPanelRequestError({ reason: "invalid-response" }));

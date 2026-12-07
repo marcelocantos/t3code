@@ -4,6 +4,7 @@ import {
   createPanelPluginCommands,
   createPluginCompletionAtoms,
   createPluginLinkAtoms,
+  createPluginThreadPosterAtoms,
 } from "@t3tools/client-runtime/state/panelPlugins";
 import {
   createPluginDiscoveryAtoms,
@@ -23,6 +24,7 @@ export const pluginPanelCommands = createPanelPluginCommands(connectionAtomRunti
 export const pluginDiscovery = createPluginDiscoveryAtoms(connectionAtomRuntime);
 export const pluginLinks = createPluginLinkAtoms(connectionAtomRuntime);
 export const pluginCompletions = createPluginCompletionAtoms(connectionAtomRuntime);
+export const pluginThreadPosters = createPluginThreadPosterAtoms(connectionAtomRuntime);
 
 /** Plugins waiting on a decision across environments, keyed by space-separated environment ids. */
 export const pluginDecisionCountAtom = Atom.family((environmentIds: string) =>

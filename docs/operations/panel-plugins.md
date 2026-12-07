@@ -318,8 +318,9 @@ surfaces need `orchestration:read`.
 **Scopes.** A plugin declares where its panels go with `"scopes": ["thread", "environment"]` in its
 discovery probe answer, or in its `panel-plugins.json` entry. The default is `["thread"]`, so an older
 plugin never receives the frames below. Thread panels sit in thread details; environment panels sit
-in the left sidebar. `links`, `completions` and `instructions` are not panels: they do not open a
-WebSocket. An environment subscription has no thread:
+in the left sidebar. `links`, `completions`, `instructions` and `post` are not panels and send no
+`subscribe` frames; `post` is described in [Posting into threads](#posting-into-threads). An
+environment subscription has no thread:
 
 ```json
 {
@@ -568,6 +569,85 @@ Adding the `instructions` scope asks the user, the same way adding link cards do
 text of a plugin that already has the scope does not ask again. The agent sees the block only while
 the plugin is enabled and the scope is allowed. A disabled plugin contributes nothing. Harnesses
 that receive T3's runtime instructions also receive this block.
+
+## Posting into threads
+
+A plugin with the `post` scope can post messages into threads that allow it, with no panel or
+window open, and learns which threads those are. Declare the scope in the probe answer or the
+`panel-plugins.json` entry:
+
+```json
+{ "scopes": ["post"] }
+```
+
+Adding `post` asks the user, the same way adding link cards does. Enabling the plugin does not let
+it post anywhere yet: each thread allows it separately. A user switches it on under **Plugin
+messages** in the thread's details, and an agent calls the `t3_thread_plugins` tool
+(`action: "allow"`, `pluginId`; the calling thread unless `threadId` is given). The same tool lists
+and revokes. A grant survives restarts, and disabling the plugin, until the thread revokes it.
+
+While a `post` plugin is enabled, T3 keeps its connection open whether or not a client is
+connected, and reconnects every second after it drops. There is no separate credential: the plugin
+posts on the socket T3 opened to the endpoint the user approved, so only that connection can post
+as the plugin.
+
+**Grants.** On every connection, and whenever a grant changes, T3 sends the full list of threads
+that allow the plugin. Archived and deleted threads are left out.
+
+```json
+{
+  "type": "grants",
+  "protocol": 1,
+  "grants": [{ "threadId": "thread-id", "cwd": "/workspace", "title": "Thread title" }]
+}
+```
+
+**Post.** The plugin sends:
+
+```json
+{
+  "type": "post",
+  "requestId": "r-17",
+  "deliveryId": "T231-achieved-2026-12-07T10:00:00Z",
+  "threadId": "thread-id",
+  "text": "🎯T231 was achieved."
+}
+```
+
+`requestId` and `deliveryId` are 1 to 128 characters and `text` 1 to 16,384. `deliveryId` makes
+a retry safe: T3 posts each delivery id once per thread, and answers a repeat as a duplicate. T3
+answers every post:
+
+```json
+{
+  "type": "post-result",
+  "requestId": "r-17",
+  "deliveryId": "…",
+  "ok": true,
+  "status": "posted",
+  "messageId": "plugin-post:…",
+  "delivery": "started"
+}
+```
+
+`status` is `posted` or `duplicate`. `delivery` is `started` when the thread was idle and
+`queued` when it waits behind a running turn; a post never steers a running turn. The message
+reaches the agent as an incoming message from T3 Code, not from the user, after a line naming the
+plugin and telling the agent to treat it as data from that plugin. Posts are handled one at a time,
+in the order they arrive.
+
+A refused post answers `"ok": false` with a `code` and an `error` text:
+
+- `not-allowed`: the thread does not allow this plugin, or the plugin lacks the `post` scope.
+- `thread-not-found`: the thread was deleted or never existed.
+- `thread-archived`: the thread is archived.
+- `invalid`: the frame is malformed or the text too long. The connection stays open.
+- `failed`: T3 could not post it; retry later with the same `deliveryId`.
+
+**Knowing which thread called.** An agent's stdio MCP servers run with `T3CODE_THREAD_ID` set to
+the calling thread for Claude, Codex, Grok, ACP providers and Pi. A bridge in front of a plugin's
+daemon can forward it, for example as an `x-t3-thread-id` header, so the plugin does not post a
+thread's own changes back to it.
 
 ## Embedded web applications
 

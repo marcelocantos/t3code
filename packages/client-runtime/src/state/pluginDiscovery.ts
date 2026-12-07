@@ -72,6 +72,12 @@ export function describePluginDiscoveryItem(
             name: item.name,
           }),
         );
+      if (item.discoveredBaseUrl === undefined && item.pendingScopes?.includes("post"))
+        return resolve(
+          msg("{name} now also asks to post messages into threads that allow it. Allow it?", {
+            name: item.name,
+          }),
+        );
       if (item.discoveredBaseUrl === undefined && item.pendingScopes?.includes("instructions"))
         return resolve(
           msg("{name} now also asks to add a short instruction to the agent prompt. Allow it?", {

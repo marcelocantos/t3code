@@ -13,7 +13,13 @@ import * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
-import { ThreadId, type PluginLink, type PluginPanelSnapshot } from "@t3tools/contracts";
+import {
+  PLUGIN_POST_TEXT_MAX_CHARS,
+  pluginPostNote,
+  ThreadId,
+  type PluginLink,
+  type PluginPanelSnapshot,
+} from "@t3tools/contracts";
 import * as ServerConfig from "../config.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
@@ -21,6 +27,7 @@ import * as ProjectService from "../project/ProjectService.ts";
 import * as PanelPlugins from "./PanelPlugins.ts";
 import * as PluginDiscovery from "./PluginDiscovery.ts";
 import * as PluginGateway from "./PluginGateway.ts";
+import * as PluginThreadGrants from "./PluginThreadGrants.ts";
 import { PLUGIN_GATEWAY_PREFIX } from "./PluginGatewaySessions.ts";
 
 /** A plugin: probe answer on plain GET, panel snapshots on the same route's WebSocket. */
@@ -186,14 +193,31 @@ const testLayer = (
   manifestDirectory: string,
   projects: { current: ReadonlyArray<ReturnType<typeof project>> },
   projectEvents: Queue.Queue<unknown>,
+  /** What the threads received from `sendToThread`, in order. */
+  sent: Array<ThreadManagementService.ThreadManagementSendInput> = [],
 ) =>
   PanelPlugins.layer.pipe(
+    Layer.provideMerge(PluginThreadGrants.layer),
     Layer.provideMerge(PluginDiscovery.layerFromDirectory(manifestDirectory)),
     Layer.provideMerge(PluginGateway.layer),
     Layer.provide(
       Layer.mock(ThreadManagementService.ThreadManagementService)({
-        getThreadShell: () =>
-          Effect.succeed({ projectId: "project", worktreePath: "/work/tree" } as never),
+        // `missing-thread` was deleted and `archived-thread` archived; every other thread is open.
+        getThreadShell: (threadId) =>
+          Effect.succeed({
+            projectId: "project",
+            worktreePath: "/work/tree",
+            title: `Thread ${threadId}`,
+            archivedAt: threadId === "archived-thread" ? "2026-12-01T00:00:00.000Z" : null,
+            deletedAt: threadId === "missing-thread" ? "2026-12-01T00:00:00.000Z" : null,
+          } as never),
+        hasReceipt: (commandId) =>
+          Effect.sync(() => sent.some((input) => input.commandId === commandId)),
+        sendToThread: (input) =>
+          Effect.sync(() => {
+            sent.push(input);
+            return { delivery: "started" } as never;
+          }),
       }),
     ),
     Layer.provide(
@@ -756,3 +780,127 @@ it("gives a reference scheme to the first plugin that claims it", () => {
     ["alpha", "beta"],
   );
 });
+
+it.live("posts into threads that allow the plugin, once per delivery, with no client open", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3code-panel-plugins-" });
+    const manifestDirectory = path.join(baseDir, "plugins");
+    yield* fs.makeDirectory(manifestDirectory, { recursive: true, mode: 0o700 });
+    yield* fs.makeDirectory(path.join(baseDir, "userdata"), { recursive: true });
+    const plugin = yield* startPlugin;
+    const route = "/plugins/poster";
+    yield* fs.writeFileString(
+      path.join(baseDir, "userdata", "panel-plugins.json"),
+      JSON.stringify([
+        {
+          id: "poster",
+          connection: { kind: "server", baseUrl: `${plugin.origin}${route}` },
+          scopes: ["post"],
+        },
+        {
+          id: "viewer",
+          connection: { kind: "server", baseUrl: `${plugin.origin}/plugins/viewer` },
+        },
+      ]),
+    );
+    const sent: Array<ThreadManagementService.ThreadManagementSendInput> = [];
+    const layer = testLayer(
+      baseDir,
+      manifestDirectory,
+      { current: [] },
+      yield* Queue.unbounded<unknown>(),
+      sent,
+    );
+    yield* Effect.gen(function* () {
+      const panels = yield* PanelPlugins.PanelPlugins;
+      const openThread = ThreadId.make("open-thread");
+      let request = 0;
+      /** Posts as the plugin and returns T3's answer. */
+      const post = (fields: Record<string, unknown>) => {
+        const requestId = `request-${++request}`;
+        plugin.send(route, {
+          type: "post",
+          requestId,
+          threadId: openThread,
+          text: "Hello",
+          ...fields,
+        });
+        return plugin
+          .frame(
+            (frame) =>
+              frame.message.type === "post-result" && frame.message.requestId === requestId,
+          )
+          .pipe(Effect.map((frame) => frame.message));
+      };
+      let grantsSeen = 0;
+      const nextGrants = () => {
+        const index = grantsSeen++;
+        return plugin
+          .frame(
+            (frame) =>
+              frame.path === route &&
+              frame.message.type === "grants" &&
+              plugin.frames
+                .filter((f) => f.path === route && f.message.type === "grants")
+                .indexOf(frame) === index,
+          )
+          .pipe(Effect.map((frame) => frame.message.grants));
+      };
+
+      // Connected for posting with no panel open, and told no thread allows it yet.
+      assert.deepStrictEqual(yield* nextGrants(), []);
+      const refused = yield* post({ deliveryId: "d1" });
+      assert.equal(refused.ok, false);
+      assert.equal(refused.code, "not-allowed");
+      assert.equal(refused.deliveryId, "d1");
+
+      yield* panels.setThreadPosting({ threadId: openThread, pluginId: "poster", allowed: true });
+      assert.deepStrictEqual(yield* nextGrants(), [
+        { threadId: "open-thread", cwd: "/work/tree", title: "Thread open-thread" },
+      ]);
+      const posters = yield* Stream.runHead(panels.subscribeThreadPosters(openThread));
+      assert.deepStrictEqual(Option.getOrThrow(posters), [
+        { pluginId: "poster", allowed: true, connected: true },
+      ]);
+
+      const posted = yield* post({ deliveryId: "d1" });
+      assert.equal(posted.ok, true);
+      assert.equal(posted.status, "posted");
+      assert.equal(posted.delivery, "started");
+      assert.equal(sent.length, 1);
+      assert.equal(sent[0]?.mode, "queue");
+      assert.equal(sent[0]?.createdBy, "agent");
+      assert.equal(sent[0]?.text, `${pluginPostNote("poster")}\n\nHello`);
+      assert.equal(sent[0]?.messageId, posted.messageId);
+
+      // A retry of the same delivery posts nothing new.
+      const retried = yield* post({ deliveryId: "d1" });
+      assert.equal(retried.status, "duplicate");
+      assert.equal(retried.messageId, posted.messageId);
+      assert.equal(sent.length, 1);
+
+      // Text T3 cannot take is refused without dropping the plugin.
+      const tooLong = yield* post({
+        deliveryId: "d2",
+        text: "x".repeat(PLUGIN_POST_TEXT_MAX_CHARS + 1),
+      });
+      assert.equal(tooLong.code, "invalid");
+      assert.equal(
+        (yield* post({ deliveryId: "d3", threadId: "archived-thread" })).code,
+        "not-allowed",
+      );
+
+      const notPoster = yield* Effect.flip(
+        panels.setThreadPosting({ threadId: openThread, pluginId: "viewer", allowed: true }),
+      );
+      assert.equal(notPoster.reason, "not-a-poster");
+
+      yield* panels.setThreadPosting({ threadId: openThread, pluginId: "poster", allowed: false });
+      assert.deepStrictEqual(yield* nextGrants(), []);
+      assert.equal((yield* post({ deliveryId: "d4" })).code, "not-allowed");
+      assert.equal(sent.length, 1);
+    }).pipe(Effect.provide(layer));
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);

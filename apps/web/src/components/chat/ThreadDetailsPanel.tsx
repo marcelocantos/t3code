@@ -27,6 +27,7 @@ import { ThreadDetailsSection } from "./ThreadDetailsSection";
 import { ThreadAutomationsPanel } from "./ThreadAutomationsPanel";
 import { ThreadRelationshipsPanel } from "./ThreadRelationshipsControl";
 import { ThreadPluginPanels, useThreadPluginPanels } from "./ThreadPluginPanels";
+import { ThreadPluginPosting } from "./ThreadPluginPosting";
 import { ThreadRepositorySections } from "./ThreadRepositorySections";
 import { ThreadServersPanel } from "./ThreadServersPanel";
 import {
@@ -332,6 +333,13 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
                   environmentId={props.environmentId}
                   threadId={props.threadId}
                   {...pluginPanels}
+                />
+              ) : null}
+
+              {density === "full" && !props.draftId ? (
+                <ThreadPluginPosting
+                  environmentId={props.environmentId}
+                  threadId={props.threadId}
                 />
               ) : null}
 

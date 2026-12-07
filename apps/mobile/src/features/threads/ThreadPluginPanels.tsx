@@ -24,7 +24,12 @@ import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useQuietThreadStructure } from "../../state/use-thread-detail";
 import { useThreadOutboxMessages } from "../../state/use-thread-outbox";
-import { pluginErrorMessage, threadPluginPanels } from "../plugins/pluginAtoms";
+import { ListToggleRow } from "../../components/ui/ListToggleRow";
+import {
+  pluginErrorMessage,
+  pluginThreadPosters,
+  threadPluginPanels,
+} from "../plugins/pluginAtoms";
 import { PluginBridgeHost, useOpenPluginPage } from "../plugins/PluginBridge";
 import {
   PluginPanels,
@@ -87,7 +92,10 @@ function useThreadAgentControls(threadRef: ScopedThreadRef): PluginAgentControls
   };
 }
 
-/** The header offers the plugins pane only while a plugin answers for this thread. */
+/**
+ * The header offers the plugins pane only while a plugin answers for this thread, or a plugin can
+ * post into it.
+ */
 export function useThreadHasPluginPanels(threadRef: ScopedThreadRef | null): boolean {
   const query = useEnvironmentQuery(
     threadRef
@@ -97,7 +105,57 @@ export function useThreadHasPluginPanels(threadRef: ScopedThreadRef | null): boo
         })
       : null,
   );
-  return (query.data?.length ?? 0) > 0 || query.error !== null;
+  const posters = useEnvironmentQuery(
+    threadRef
+      ? pluginThreadPosters.state({
+          environmentId: threadRef.environmentId,
+          input: { threadId: threadRef.threadId },
+        })
+      : null,
+  );
+  return (query.data?.length ?? 0) > 0 || query.error !== null || (posters.data?.length ?? 0) > 0;
+}
+
+/** Plugins that can post messages into this thread, each with its own switch. */
+function ThreadPluginPosting({ threadRef }: { threadRef: ScopedThreadRef }) {
+  const gt = useGT();
+  const query = useEnvironmentQuery(
+    pluginThreadPosters.state({
+      environmentId: threadRef.environmentId,
+      input: { threadId: threadRef.threadId },
+    }),
+  );
+  const set = useAtomCommand(pluginThreadPosters.set);
+  const canChange = useAtomValue(pluginThreadPosters.set.permissionAtom(threadRef.environmentId));
+  const [busy, setBusy] = useState(false);
+  const posters = query.data ?? [];
+  if (posters.length === 0) return null;
+  return (
+    <View className="gap-1">
+      <Text className="text-sm font-t3-medium text-foreground">
+        <T>Plugin messages</T>
+      </Text>
+      <Text className="text-sm text-foreground-muted">
+        <T>Plugins switched on here can post messages that start or queue a turn.</T>
+      </Text>
+      {posters.map((poster) => (
+        <ListToggleRow
+          key={poster.pluginId}
+          label={poster.pluginId}
+          description={poster.connected ? undefined : gt("Not running")}
+          disabled={!canChange || busy}
+          value={poster.allowed}
+          onValueChange={(allowed) => {
+            setBusy(true);
+            void set({
+              environmentId: threadRef.environmentId,
+              input: { threadId: threadRef.threadId, pluginId: poster.pluginId, allowed },
+            }).then(() => setBusy(false));
+          }}
+        />
+      ))}
+    </View>
+  );
 }
 
 export function ThreadPluginPanels({ threadRef }: { threadRef: ScopedThreadRef }) {
@@ -118,6 +176,7 @@ export function ThreadPluginPanels({ threadRef }: { threadRef: ScopedThreadRef }
           </T>
         </Text>
       ) : null}
+      <ThreadPluginPosting threadRef={threadRef} />
       <PluginPanels
         environmentId={threadRef.environmentId}
         target={{ scope: "thread", threadId: threadRef.threadId }}

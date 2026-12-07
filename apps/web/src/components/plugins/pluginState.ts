@@ -4,6 +4,7 @@ import {
   createPanelPluginCommands,
   createPluginCompletionAtoms,
   createPluginLinkAtoms,
+  createPluginThreadPosterAtoms,
 } from "@t3tools/client-runtime/state/panelPlugins";
 import { createPluginDiscoveryAtoms } from "@t3tools/client-runtime/state/pluginDiscovery";
 import { useSyncExternalStore } from "react";
@@ -15,6 +16,7 @@ export const pluginPanelCommands = createPanelPluginCommands(connectionAtomRunti
 export const pluginDiscovery = createPluginDiscoveryAtoms(connectionAtomRuntime);
 export const pluginLinks = createPluginLinkAtoms(connectionAtomRuntime);
 export const pluginCompletions = createPluginCompletionAtoms(connectionAtomRuntime);
+export const pluginThreadPosters = createPluginThreadPosterAtoms(connectionAtomRuntime);
 
 /**
  * A small JSON value in local storage. Storage can be missing or refuse writes (private windows,

@@ -249,6 +249,7 @@ export const RPC_REQUIRED_SCOPES = {
   // Activation runs the plugin's own code on the environment's machine, such as opening an app.
   [WS_METHODS.pluginLinksActivate]: AuthOrchestrationOperateScope,
   [WS_METHODS.subscribePluginDiscovery]: AuthOrchestrationReadScope,
+  [WS_METHODS.subscribePluginThreadPosters]: AuthOrchestrationReadScope,
   [WS_METHODS.subscribeDiscoveredLocalServers]: AuthOrchestrationReadScope,
   [WS_METHODS.deviceConfigure]: AuthSettingsWriteScope,
   [WS_METHODS.deviceTestHost]: AuthSettingsWriteScope,

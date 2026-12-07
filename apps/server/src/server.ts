@@ -114,6 +114,7 @@ import * as PluginGateway from "./plugins/PluginGateway.ts";
 import * as PluginGatewayHttp from "./plugins/PluginGatewayHttp.ts";
 import * as PanelPlugins from "./plugins/PanelPlugins.ts";
 import * as PluginDiscovery from "./plugins/PluginDiscovery.ts";
+import * as PluginThreadGrants from "./plugins/PluginThreadGrants.ts";
 import * as PortScanner from "./preview/PortScanner.ts";
 import * as PreviewTunnel from "./preview/PreviewTunnel.ts";
 import * as ServerBrowser from "./preview/ServerBrowser.ts";
@@ -789,6 +790,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   ReplayMarkers.layer,
   Layer.effectDiscard(ProjectSettingsOverrideSweep.sweep),
   PanelPlugins.layer.pipe(
+    Layer.provide(PluginThreadGrants.layer),
     Layer.provideMerge(PluginDiscovery.layer),
     Layer.provideMerge(PluginGateway.layer),
   ),

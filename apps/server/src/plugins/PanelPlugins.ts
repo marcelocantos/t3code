@@ -1,3 +1,5 @@
+// @effect-diagnostics nodeBuiltinImport:off -- Post ids are digests of the plugin's delivery id.
+import * as NodeCrypto from "node:crypto";
 import type * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Duration from "effect/Duration";
@@ -7,7 +9,10 @@ import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
 import {
+  CommandId,
+  MessageId,
   PanelPluginConfig,
   PluginPanelRequestError,
   type PluginActionResult,
@@ -30,7 +35,13 @@ import {
   type PluginPanelSnapshot,
   type PluginPanelSurfaceInput,
   type PluginPanelTarget,
+  type PluginPostErrorCode,
+  type PluginPostMessage,
+  pluginPostNote,
   type PluginSurface,
+  type PluginThreadPoster,
+  PluginThreadPostingError,
+  type PluginThreadPostingInput,
   type SubscribeEnvironmentPluginPanelsInput,
   type SubscribePluginPanelsInput,
   type ProjectId,
@@ -41,6 +52,7 @@ import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore
 import * as ProjectService from "../project/ProjectService.ts";
 import * as PluginGateway from "./PluginGateway.ts";
 import * as PluginDiscovery from "./PluginDiscovery.ts";
+import * as PluginThreadGrants from "./PluginThreadGrants.ts";
 import {
   PanelPluginConnection,
   type PluginFrameTarget,
@@ -61,6 +73,13 @@ const REQUEST_TIMEOUT = Duration.seconds(10);
 const ACTIVATE_TIMEOUT = Duration.seconds(2);
 /** Suggestions arriving later than this are for a query the user has typed past. */
 const COMPLETE_TIMEOUT = Duration.seconds(3);
+
+/** Names one delivery of one plugin into one thread; length prefixes keep the parts apart. */
+const postDigest = (...parts: ReadonlyArray<string>) =>
+  NodeCrypto.createHash("sha256")
+    .update(parts.map((part) => `${part.length}:${part}`).join(""))
+    .digest("hex")
+    .slice(0, 32);
 
 const servesScope = (plugin: PanelPluginConfig, scope: PluginPanelScope) =>
   (plugin.scopes ?? ["thread"]).includes(scope);
@@ -188,6 +207,16 @@ export class PanelPlugins extends Context.Service<
       input: PluginLinkCardInput,
       options: { readonly allowWeb: boolean },
     ) => Effect.Effect<PluginLinkCard, PluginPanelRequestError>;
+    /**
+     * Plugins that post into threads, and whether this thread allows each. A plugin the thread
+     * still allows after it stopped serving `post` stays listed, so the grant can be revoked.
+     */
+    readonly subscribeThreadPosters: (
+      threadId: ThreadId,
+    ) => Stream.Stream<ReadonlyArray<PluginThreadPoster>>;
+    readonly setThreadPosting: (
+      input: PluginThreadPostingInput,
+    ) => Effect.Effect<void, PluginThreadPostingError>;
   }
 >()("t3/plugins/PanelPlugins") {}
 
@@ -197,6 +226,13 @@ const make = Effect.gen(function* () {
   const threads = yield* ThreadManagementService.ThreadManagementService;
   const projects = yield* ProjectService.ProjectService;
   const applicationEvents = yield* OrchestrationEventStore.OrchestrationEventStore;
+  const grants = yield* PluginThreadGrants.PluginThreadGrants;
+  /** Posts wait here so they are handled one at a time, in the order plugins sent them. */
+  const posts = yield* Queue.unbounded<{
+    readonly plugin: PanelPluginConfig;
+    readonly connection: PanelPluginConnection;
+    readonly frame: PluginPostMessage;
+  }>();
   const connections = new Map<
     string,
     { connection: PanelPluginConnection; plugin: PanelPluginConfig; refs: number }
@@ -218,7 +254,10 @@ const make = Effect.gen(function* () {
   const connectionFor = (plugin: PanelPluginConfig, key: string) => {
     let entry = connections.get(key);
     if (!entry) {
-      entry = { connection: new PanelPluginConnection(plugin), plugin, refs: 0 };
+      const connection: PanelPluginConnection = new PanelPluginConnection(plugin, {
+        onPost: (frame) => Queue.offerUnsafe(posts, { plugin, connection, frame }),
+      });
+      entry = { connection, plugin, refs: 0 };
       connections.set(key, entry);
     }
     return entry;
@@ -677,7 +716,229 @@ const make = Effect.gen(function* () {
     },
   );
 
+  /** Post-serving plugins configured now, and which of them are connected. */
+  const posters = yield* SubscriptionRef.make<{
+    readonly ids: ReadonlyArray<string>;
+    readonly connected: ReadonlySet<string>;
+  }>({ ids: [], connected: new Set() });
+  /** One held connection per configured post-serving plugin, whether or not a client watches. */
+  const postHolds = new Map<string, { readonly pluginId: string; readonly release: () => void }>();
+
+  const grantsFrame = Effect.fn("PanelPlugins.grantsFrame")(function* (pluginId: string) {
+    const all = yield* Stream.runHead(grants.changes).pipe(
+      Effect.map((current) => Option.getOrElse(current, () => [])),
+    );
+    const listed = yield* Effect.forEach(
+      all.filter((grant) => grant.pluginId === pluginId),
+      (grant) =>
+        Effect.gen(function* () {
+          const shell = yield* threads.getThreadShell(grant.threadId);
+          if (!shell || shell.deletedAt !== null || shell.archivedAt !== null) return [];
+          const target = yield* resolveThread(grant.threadId);
+          return target ? [{ threadId: grant.threadId, cwd: target.cwd, title: shell.title }] : [];
+        }).pipe(Effect.orElseSucceed(() => [])),
+    );
+    return { type: "grants", protocol: 1, grants: listed.flat() };
+  });
+
+  const sendGrants = Effect.fn("PanelPlugins.sendGrants")(function* (pluginId: string) {
+    const frame = yield* grantsFrame(pluginId);
+    for (const { connection, plugin } of connections.values()) {
+      if (plugin.id === pluginId && servesScope(plugin, "post")) connection.sendFrame(frame);
+    }
+  });
+
+  const setConnected = (pluginId: string, connected: boolean) =>
+    SubscriptionRef.update(posters, (current) => {
+      if (current.connected.has(pluginId) === connected) return current;
+      const next = new Set(current.connected);
+      if (connected) next.add(pluginId);
+      else next.delete(pluginId);
+      return { ...current, connected: next };
+    });
+
+  const postStatuses = yield* Queue.unbounded<{
+    readonly pluginId: string;
+    readonly connected: boolean;
+  }>();
+  // A plugin learns its threads each time it connects, reconnects included.
+  yield* Stream.fromQueue(postStatuses).pipe(
+    Stream.runForEach(({ pluginId, connected }) =>
+      setConnected(pluginId, connected).pipe(
+        Effect.andThen(connected ? sendGrants(pluginId) : Effect.void),
+        Effect.ignoreCause({ log: true }),
+      ),
+    ),
+    Effect.forkScoped,
+  );
+
+  const holdPosters = discovery.configs.pipe(
+    Stream.runForEach(({ configs }) =>
+      Effect.gen(function* () {
+        const desired = new Map(
+          configs
+            .filter((plugin) => servesScope(plugin, "post"))
+            .map((plugin) => [encodeConfig(plugin), plugin] as const),
+        );
+        for (const [key, hold] of postHolds) {
+          if (desired.has(key)) continue;
+          postHolds.delete(key);
+          hold.release();
+          yield* setConnected(hold.pluginId, false);
+        }
+        for (const [key, plugin] of desired) {
+          if (postHolds.has(key)) continue;
+          const entry = connectionFor(plugin, key);
+          entry.refs++;
+          const releaseHolder = entry.connection.retain((status) =>
+            Queue.offerUnsafe(postStatuses, {
+              pluginId: plugin.id,
+              connected: status === "connected",
+            }),
+          );
+          postHolds.set(key, {
+            pluginId: plugin.id,
+            release: () => {
+              releaseHolder();
+              const held = connections.get(key);
+              if (held) held.refs--;
+              if (held?.refs === 0) retire(key);
+            },
+          });
+        }
+        yield* SubscriptionRef.update(posters, (current) => ({
+          ...current,
+          ids: [...new Set([...desired.values()].map((plugin) => plugin.id))].sort(),
+        }));
+      }),
+    ),
+    Effect.ignoreCause({ log: true }),
+  );
+  yield* Effect.forkScoped(holdPosters);
+  yield* Effect.addFinalizer(() =>
+    Effect.sync(() => {
+      for (const hold of postHolds.values()) hold.release();
+      postHolds.clear();
+    }),
+  );
+
+  // A changed grant reaches every post-serving plugin, so each learns its threads without polling.
+  yield* grants.changes.pipe(
+    Stream.runForEach(() =>
+      Effect.forEach(
+        [...new Set([...postHolds.values()].map((hold) => hold.pluginId))],
+        (pluginId) => sendGrants(pluginId),
+        { discard: true },
+      ),
+    ),
+    Effect.ignoreCause({ log: true }),
+    Effect.forkScoped,
+  );
+
+  const handlePost = Effect.fn("PanelPlugins.handlePost")(function* (
+    plugin: PanelPluginConfig,
+    connection: PanelPluginConnection,
+    frame: PluginPostMessage,
+  ) {
+    const reply = (fields: object) =>
+      connection.sendFrame({
+        type: "post-result",
+        requestId: frame.requestId,
+        deliveryId: frame.deliveryId,
+        ...fields,
+      });
+    const refuse = (code: PluginPostErrorCode, error: string) => reply({ ok: false, code, error });
+    if (!servesScope(plugin, "post"))
+      return refuse("not-allowed", "This plugin was not allowed the post scope.");
+    const allowed = yield* grants.isAllowed({ pluginId: plugin.id, threadId: frame.threadId });
+    if (!allowed)
+      return refuse("not-allowed", `This thread does not allow ${plugin.id} to post into it.`);
+    const shell = yield* threads.getThreadShell(frame.threadId);
+    if (!shell || shell.deletedAt !== null)
+      return refuse("thread-not-found", "That thread does not exist.");
+    if (shell.archivedAt !== null) return refuse("thread-archived", "That thread is archived.");
+    const digest = postDigest(plugin.id, frame.threadId, frame.deliveryId);
+    const commandId = CommandId.make(`plugin-post:${digest}`);
+    const messageId = MessageId.make(`plugin-post:${digest}`);
+    if (yield* threads.hasReceipt(commandId))
+      return reply({ ok: true, status: "duplicate", messageId });
+    const sent = yield* threads.sendToThread({
+      projectId: shell.projectId,
+      commandId,
+      threadId: frame.threadId,
+      messageId,
+      text: `${pluginPostNote(plugin.id)}\n\n${frame.text}`,
+      attachments: [],
+      // Queued behind a running turn, never steered into it; an idle thread starts at once.
+      mode: "queue",
+      createdBy: "agent",
+      creationSource: "server",
+    });
+    return reply({ ok: true, status: "posted", messageId, delivery: sent.delivery });
+  });
+
+  yield* Stream.fromQueue(posts).pipe(
+    Stream.runForEach(({ plugin, connection, frame }) =>
+      handlePost(plugin, connection, frame).pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("plugin post failed", { pluginId: plugin.id, cause }).pipe(
+            Effect.andThen(
+              Effect.sync(() =>
+                connection.sendFrame({
+                  type: "post-result",
+                  requestId: frame.requestId,
+                  deliveryId: frame.deliveryId,
+                  ok: false,
+                  code: "failed",
+                  error: "T3 could not post the message.",
+                }),
+              ),
+            ),
+          ),
+        ),
+      ),
+    ),
+    Effect.forkScoped,
+  );
+
+  const subscribeThreadPosters: PanelPlugins["Service"]["subscribeThreadPosters"] = (threadId) =>
+    Stream.zipLatest(SubscriptionRef.changes(posters), grants.changes).pipe(
+      Stream.map(([current, all]) => {
+        const allowedIds = new Set(
+          all.filter((grant) => grant.threadId === threadId).map((grant) => grant.pluginId),
+        );
+        const ids = [...new Set([...current.ids, ...allowedIds])].sort();
+        return ids.map((pluginId): PluginThreadPoster => ({
+          pluginId,
+          allowed: allowedIds.has(pluginId),
+          connected: current.connected.has(pluginId),
+        }));
+      }),
+      Stream.changesWith((a, b) => JSON.stringify(a) === JSON.stringify(b)),
+    );
+
+  const setThreadPosting: PanelPlugins["Service"]["setThreadPosting"] = Effect.fn(
+    "PanelPlugins.setThreadPosting",
+  )(function* (input) {
+    const fail = (reason: PluginThreadPostingError["reason"]) =>
+      new PluginThreadPostingError({ reason, pluginId: input.pluginId });
+    if (input.allowed) {
+      // Allowing needs a live thread and a plugin the user enabled with `post`; revoking never does.
+      if (!(yield* SubscriptionRef.get(posters)).ids.includes(input.pluginId))
+        return yield* fail("not-a-poster");
+      const shell = yield* threads
+        .getThreadShell(input.threadId)
+        .pipe(Effect.orElseSucceed(() => null));
+      if (!shell || shell.deletedAt !== null) return yield* fail("thread-not-found");
+    }
+    yield* grants
+      .set({ pluginId: input.pluginId, threadId: input.threadId }, input.allowed)
+      .pipe(Effect.mapError(() => fail("storage")));
+  });
+
   return PanelPlugins.of({
+    subscribeThreadPosters,
+    setThreadPosting,
     subscribe,
     subscribeEnvironment,
     act,

@@ -82,6 +82,7 @@ export type EnvironmentSubscriptionRpcTag =
   | typeof WS_METHODS.subscribePluginLinks
   | typeof WS_METHODS.subscribePluginCompletions
   | typeof WS_METHODS.subscribePluginDiscovery
+  | typeof WS_METHODS.subscribePluginThreadPosters
   | typeof WS_METHODS.subscribeDiscoveredLocalServers
   | typeof WS_METHODS.subscribeDeviceState
   | typeof WS_METHODS.subscribeResourceTelemetry

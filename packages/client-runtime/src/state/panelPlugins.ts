@@ -56,6 +56,23 @@ export function createPanelPluginCommands<R, E>(
   };
 }
 
+/** Plugins that post into threads, whether this thread allows each, and the switch. */
+export function createPluginThreadPosterAtoms<R, E>(
+  runtime: Atom.AtomRuntime<EnvironmentRegistry | R, E>,
+) {
+  return {
+    state: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+      label: "environment-data:plugin-thread-posters",
+      tag: WS_METHODS.subscribePluginThreadPosters,
+      idleTtlMs: 0,
+    }),
+    set: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:plugin-thread-posters:set",
+      tag: WS_METHODS.pluginThreadPostersSet,
+    }),
+  };
+}
+
 /**
  * Completion sources of an environment's connected plugins, and their suggestions for a thread's
  * composer query. Watching the sources keeps those plugins connected.

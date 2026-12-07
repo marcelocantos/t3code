@@ -3554,6 +3554,9 @@ export const layerWsRpc = (
           }),
         [WS_METHODS.subscribePluginDiscovery]: () => pluginDiscovery.snapshots,
         [WS_METHODS.pluginDiscoveryAct]: (input) => pluginDiscovery.act(input),
+        [WS_METHODS.subscribePluginThreadPosters]: (input) =>
+          panelPlugins.subscribeThreadPosters(input.threadId),
+        [WS_METHODS.pluginThreadPostersSet]: (input) => panelPlugins.setThreadPosting(input),
         [WS_METHODS.subscribeDiscoveredLocalServers]: (input) =>
           Stream.callback<DiscoveredLocalServerList>((queue) =>
             Effect.gen(function* () {
