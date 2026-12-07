@@ -36,6 +36,7 @@ const QUIT_TIMEOUT_MS = 120_000;
 // The first launch after an upgrade runs the database migrations before the backend answers.
 const START_TIMEOUT_MS = 30 * 60_000;
 const POLL_MS = 2_000;
+const LAUNCH_REGISTER_MS = 30_000;
 
 const { values, positionals } = NodeUtil.parseArgs({
   allowPositionals: true,
@@ -171,6 +172,9 @@ function cloneState(backup: string) {
 async function waitForBackend(version: string) {
   const deadline = Date.now() + START_TIMEOUT_MS;
   const versionFile = NodePath.join(STATE_DIR, "desktop-last-started-version");
+  // `open` returns before LaunchServices lists the new process.
+  const registerDeadline = Date.now() + LAUNCH_REGISTER_MS;
+  let seen = false;
   while (Date.now() < deadline) {
     const started = NodeFS.existsSync(versionFile)
       ? NodeFS.readFileSync(versionFile, "utf8").trim()
@@ -181,7 +185,12 @@ async function waitForBackend(version: string) {
     );
     if (started === version && ready) return true;
     const pid = runningPid();
-    if (pid === null) return false;
+    if (pid === null) {
+      if (seen || Date.now() > registerDeadline) return false;
+      await wait(POLL_MS);
+      continue;
+    }
+    seen = true;
     const executable = tryRun("ps", ["-o", "comm=", "-p", pid]) ?? "";
     if (!executable.startsWith(`${APP}/`)) {
       console.error(`Another copy of the app is running instead: ${executable}`);
