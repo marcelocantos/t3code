@@ -104,7 +104,17 @@ const LSREGISTER =
 // AppleScript stops seeing an app once its bundle has moved, but LaunchServices still has its pid.
 const runningPid = () => {
   const info = tryRun("lsappinfo", ["info", "-only", "pid", "-app", BUNDLE_ID]) ?? "";
-  return /pid = (\d+)/.exec(info)?.[1] ?? null;
+  const pid = /pid = (\d+)/.exec(info)?.[1];
+  // LaunchServices can keep listing a pid after the process has exited.
+  return pid !== undefined && processExists(Number(pid)) ? pid : null;
+};
+const processExists = (pid: number) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "EPERM";
+  }
 };
 const isRunning = () =>
   runningPid() !== null ||
