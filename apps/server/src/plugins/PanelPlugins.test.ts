@@ -402,6 +402,14 @@ it.live("serves environment panels to environment plugins and routes their reque
         ["/one", "/two"],
       );
 
+      // A header button names the panel but no row.
+      yield* panels.act({ target, pluginId: ENVIRONMENT_PLUGIN, panelId: "list", actionId: "new" });
+      const header = yield* plugin.frame(
+        (frame) => frame.message.type === "action" && frame.message.actionId === "new",
+      );
+      assert.equal(header.message.panelId, "list");
+      assert.equal("rowId" in header.message, false);
+
       const thread = { scope: "thread", threadId: ThreadId.make("open-thread") } as const;
       const surface = yield* panels.surface({
         target: thread,

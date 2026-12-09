@@ -36,6 +36,7 @@ import {
   type PluginRowOrigin,
   type PluginSide,
 } from "./PluginSurfaceHost";
+import { PLUGIN_ICONS } from "./ComposerPluginActions";
 import { PluginWebPanel } from "./PluginWebPanel";
 
 const HOVER_OPEN_MS = 350;
@@ -103,62 +104,137 @@ export function PluginPanels(props: {
               headingId={`plugin-${plugin.pluginId}-${panel.id}`}
               title={panel.title}
               actions={
-                panel.kind !== "web" && panel.filters.length > 0 ? (
-                  <select
-                    aria-label={`${panel.title} filter`}
-                    className="max-w-32 rounded border border-border bg-background text-xs"
-                    value={panel.filter}
-                    onChange={(event) => {
-                      const filter = event.target.value;
-                      props.onFilter((current) => [
-                        ...current.filter(
-                          (item) => item.pluginId !== plugin.pluginId || item.panelId !== panel.id,
-                        ),
-                        { pluginId: plugin.pluginId, panelId: panel.id, filter },
-                      ]);
-                    }}
-                  >
-                    {panel.filters.map((filter) => (
-                      <option key={filter.id} value={filter.id}>
-                        {filter.label}
-                      </option>
-                    ))}
-                  </select>
-                ) : undefined
+                <PanelHeaderControls
+                  environmentId={props.environmentId}
+                  target={props.target}
+                  pluginId={plugin.pluginId}
+                  panel={panel}
+                  hoverSide={props.hoverSide}
+                >
+                  {panel.kind !== "web" && panel.filters.length > 0 ? (
+                    <select
+                      aria-label={`${panel.title} filter`}
+                      className="max-w-32 rounded border border-border bg-background text-xs"
+                      value={panel.filter}
+                      onChange={(event) => {
+                        const filter = event.target.value;
+                        props.onFilter((current) => [
+                          ...current.filter(
+                            (item) =>
+                              item.pluginId !== plugin.pluginId || item.panelId !== panel.id,
+                          ),
+                          { pluginId: plugin.pluginId, panelId: panel.id, filter },
+                        ]);
+                      }}
+                    >
+                      {panel.filters.map((filter) => (
+                        <option key={filter.id} value={filter.id}>
+                          {filter.label}
+                        </option>
+                      ))}
+                    </select>
+                  ) : null}
+                </PanelHeaderControls>
               }
             >
-              <SizedPanel
-                pluginId={plugin.pluginId}
-                panelId={panel.id}
-                title={panel.title}
-                defaultHeight={props.defaultHeight}
-              >
-                {panel.kind === "web" ? (
-                  (onResize, height) => (
-                    <PluginWebPanel
+              {/* An empty list with header buttons is just its heading. */}
+              {panel.kind !== "web" &&
+              panel.rows.length === 0 &&
+              (panel.actions?.length ?? 0) > 0 ? null : (
+                <SizedPanel
+                  pluginId={plugin.pluginId}
+                  panelId={panel.id}
+                  title={panel.title}
+                  defaultHeight={props.defaultHeight}
+                >
+                  {panel.kind === "web" ? (
+                    (onResize, height) => (
+                      <PluginWebPanel
+                        environmentId={props.environmentId}
+                        pluginId={plugin.pluginId}
+                        panel={panel}
+                        height={height}
+                        onResize={onResize}
+                      />
+                    )
+                  ) : (
+                    <PluginNativeList
                       environmentId={props.environmentId}
+                      target={props.target}
                       pluginId={plugin.pluginId}
                       panel={panel}
-                      height={height}
-                      onResize={onResize}
+                      hoverSide={props.hoverSide}
+                      {...(props.onNavigate === undefined ? {} : { onNavigate: props.onNavigate })}
                     />
-                  )
-                ) : (
-                  <PluginNativeList
-                    environmentId={props.environmentId}
-                    target={props.target}
-                    pluginId={plugin.pluginId}
-                    panel={panel}
-                    hoverSide={props.hoverSide}
-                    {...(props.onNavigate === undefined ? {} : { onNavigate: props.onNavigate })}
-                  />
-                )}
-              </SizedPanel>
+                  )}
+                </SizedPanel>
+              )}
             </Section>
           ))
         ),
       )}
     </>
+  );
+}
+
+/** The panel's filter, if any, then its header buttons. */
+function PanelHeaderControls(props: {
+  environmentId: EnvironmentId;
+  target: PluginPanelTarget;
+  pluginId: string;
+  panel: PluginPanel;
+  hoverSide: PluginSide;
+  children: ReactNode;
+}) {
+  const canOperate = useAtomValue(pluginPanelCommands.act.permissionAtom(props.environmentId));
+  const host = usePluginSurfaceHost();
+  const { panel } = props;
+  // Read-only clients keep surfaces, which change nothing.
+  const actions = (panel.actions ?? []).filter((action) => action.kind === "surface" || canOperate);
+  if (props.children === null && actions.length === 0) return null;
+  const origin: PluginRowOrigin = {
+    row: {
+      environmentId: props.environmentId,
+      target: props.target,
+      pluginId: props.pluginId,
+      panelId: panel.id,
+    },
+    panelTitle: panel.title,
+    agentSource: pluginFrameAgentSource(props.pluginId, panel.id),
+    side: props.hoverSide,
+  };
+  return (
+    <span className="flex items-center gap-0.5">
+      {props.children}
+      {actions.map((action) => {
+        const Icon = action.icon === undefined ? null : PLUGIN_ICONS[action.icon];
+        return Icon === null ? (
+          <Button
+            key={action.id}
+            size="xs"
+            variant={
+              action.kind === "plugin" && action.tone === "danger"
+                ? "destructive-outline"
+                : "outline"
+            }
+            onClick={(event) => void host.runAction(origin, action, undefined, event.currentTarget)}
+          >
+            {action.label}
+          </Button>
+        ) : (
+          <Button
+            key={action.id}
+            size="icon-xs"
+            variant="ghost"
+            aria-label={action.label}
+            title={action.label}
+            onClick={(event) => void host.runAction(origin, action, undefined, event.currentTarget)}
+          >
+            <Icon />
+          </Button>
+        );
+      })}
+    </span>
   );
 }
 

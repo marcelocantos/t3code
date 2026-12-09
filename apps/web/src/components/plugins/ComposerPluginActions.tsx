@@ -23,7 +23,7 @@ import {
   usePluginSurfaceHost,
 } from "./PluginSurfaceHost";
 
-const ICONS = {
+export const PLUGIN_ICONS = {
   pencil: PencilIcon,
   paintbrush: PaintbrushIcon,
   diagram: WorkflowIcon,
@@ -92,7 +92,7 @@ function ComposerPluginButton(props: {
   readonly icon: PluginComposerIcon | undefined;
 }) {
   const host = usePluginSurfaceHost();
-  const Icon = props.icon === undefined ? PencilRulerIcon : ICONS[props.icon];
+  const Icon = props.icon === undefined ? PencilRulerIcon : PLUGIN_ICONS[props.icon];
   const connection = usePreparedConnection(props.environmentId);
   if (connection._tag === "None") return null;
   const url = new URL(`${props.path}${COMPOSER_FRAGMENT}`, connection.value.httpBaseUrl).href;

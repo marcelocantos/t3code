@@ -73,7 +73,8 @@ export interface PluginRowTarget {
   readonly target: PluginPanelTarget;
   readonly pluginId: string;
   readonly panelId: string;
-  readonly rowId: string;
+  /** Absent for the panel's header buttons. */
+  readonly rowId?: string;
 }
 
 export type PluginSide = "left" | "right" | "top" | "bottom";
@@ -257,7 +258,7 @@ function useHostApi(
         target: row.target,
         pluginId: row.pluginId,
         panelId: row.panelId,
-        rowId: row.rowId,
+        ...(row.rowId === undefined ? {} : { rowId: row.rowId }),
         surfaceId: input.surfaceId,
         ...(input.itemId === undefined ? {} : { itemId: input.itemId }),
       },
@@ -363,7 +364,7 @@ function useHostApi(
         target: row.target,
         pluginId: row.pluginId,
         panelId: row.panelId,
-        rowId: row.rowId,
+        ...(row.rowId === undefined ? {} : { rowId: row.rowId }),
         actionId: action.id,
         ...(route?.surfaceId === undefined ? {} : { surfaceId: route.surfaceId }),
         ...(value === undefined ? {} : { value }),

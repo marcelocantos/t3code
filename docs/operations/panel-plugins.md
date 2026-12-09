@@ -292,6 +292,14 @@ action appears in the row's `…` menu. Action kinds:
 | `surface` | Requests surface `surfaceId` for the row and opens it as a dialog (`modal: true` blocks the panel).                                                                                                                    |
 | `menu`    | A submenu of the kinds above.                                                                                                                                                                                          |
 
+**Header buttons.** A panel of either kind may carry `actions`: up to three `plugin` or `surface`
+actions drawn at the right of its heading, beside any filter. One with an `icon` (`pencil`,
+`paintbrush`, `diagram`, `chart`, `image`, `document`, `bot`, `target`) is drawn as that icon with
+its `label` as the tooltip; one without, as its label. Their `action` and `surface` requests name the
+panel but carry no `rowId`. A list panel with no rows and at least one header button shows only its
+heading, so a plugin can offer, say, a pencil to create the first item instead of an empty list.
+Older clients ignore the field.
+
 **Surfaces** are structured content T3 renders: `{ "title", "blocks", "width"? }` with blocks `heading`,
 `text`, `fields`, `list` (an item with `surfaceId` opens a child card anchored to it and sends the item
 id), `form` (submitting sends `actionId` with `{ fieldId: value }`), and `actions` (buttons). Children
@@ -306,7 +314,7 @@ close with their parent. A plugin never supplies executable UI to T3's page.
   "panelId": "targets", "rowId": "T12", "surfaceId": "details", "itemId": "T9" }
 ```
 
-`surfaceId`, `value` and `itemId` are omitted when not applicable. The plugin answers each with
+`rowId` (for header buttons), `surfaceId`, `value` and `itemId` are omitted when not applicable. The plugin answers each with
 `{ "type": "result", "requestId": "r1", "ok": true, "surface"?: {…}, "close"?: true }` or
 `{ "type": "result", "requestId": "r1", "ok": false, "error": "Shown to the user" }`. A surface request
 must answer with a `surface`. For an action, `close` closes the surface it came from and `surface`

@@ -2,6 +2,7 @@ import { useAtomValue } from "@effect/atom-react";
 import type {
   EnvironmentId,
   PluginAction,
+  PluginHeaderAction,
   PluginLeafAction,
   PluginPanel,
   PluginPanelRow,
@@ -32,6 +33,7 @@ import {
   type PluginSurfaceEntry,
 } from "./PluginSurfaceSheet";
 import {
+  PLUGIN_ICON_SYMBOLS,
   PLUGIN_PANEL_HEIGHT,
   PLUGIN_ROW_WINDOW,
   growPluginRowWindow,
@@ -118,6 +120,22 @@ export function PluginPanels(props: {
               key={`${plugin.pluginId}:${panel.id}`}
               heightKey={`${plugin.pluginId}/${panel.id}`}
               title={panel.title}
+              headerActions={
+                <PanelHeaderActions
+                  scope={{
+                    environmentId: props.environmentId,
+                    target: props.target,
+                    pluginId: plugin.pluginId,
+                    panelId: panel.id,
+                  }}
+                  actions={panel.actions ?? []}
+                  onOpenSurface={(scope, root) => setSheet({ scope, root })}
+                />
+              }
+              // An empty list with header buttons is just its heading.
+              bodyless={
+                panel.kind !== "web" && panel.rows.length === 0 && (panel.actions?.length ?? 0) > 0
+              }
               fallbackHeight={
                 panel.kind === "web"
                   ? (panel.height ?? WEB_PANEL_DEFAULT_HEIGHT)
@@ -167,6 +185,8 @@ export function PluginPanels(props: {
 function PanelFrame(props: {
   readonly heightKey: string;
   readonly title: string;
+  readonly headerActions: ReactNode;
+  readonly bodyless: boolean;
   readonly fallbackHeight: number;
   readonly web: boolean;
   readonly children: (height: number, onResize: (height: number) => void) => ReactNode;
@@ -180,7 +200,8 @@ function PanelFrame(props: {
         <Text accessibilityRole="header" className="min-w-0 flex-1 font-t3-medium text-foreground">
           {props.title}
         </Text>
-        {contentHeight === null && (
+        {props.headerActions}
+        {contentHeight === null && !props.bodyless && (
           <IconButton
             icon="minus"
             accessibilityLabel={gt("Shorten {title}", { title: props.title })}
@@ -188,7 +209,7 @@ function PanelFrame(props: {
             onPress={() => resize(-PLUGIN_PANEL_HEIGHT.step)}
           />
         )}
-        {contentHeight === null && (
+        {contentHeight === null && !props.bodyless && (
           <IconButton
             icon="plus"
             accessibilityLabel={gt("Lengthen {title}", { title: props.title })}
@@ -197,8 +218,58 @@ function PanelFrame(props: {
           />
         )}
       </View>
-      {props.children(contentHeight ?? height, setContentHeight)}
+      {props.bodyless ? null : props.children(contentHeight ?? height, setContentHeight)}
     </View>
+  );
+}
+
+/** Buttons at the right of a panel's heading. Their requests name the panel but no row. */
+function PanelHeaderActions(props: {
+  readonly scope: PluginRowScope;
+  readonly actions: ReadonlyArray<PluginHeaderAction>;
+  readonly onOpenSurface: (scope: PluginRowScope, root: PluginSurfaceEntry) => void;
+}) {
+  const requests = usePluginRequests(props.scope.environmentId);
+  const [busy, setBusy] = useState(false);
+  // Read-only clients keep surfaces, which change nothing.
+  const actions = props.actions.filter(
+    (action) => action.kind === "surface" || requests.canOperate,
+  );
+  const choose = async (action: PluginHeaderAction) => {
+    setBusy(true);
+    if (action.kind === "surface") {
+      const surface = await requests
+        .requestSurface(props.scope, action.surfaceId)
+        .finally(() => setBusy(false));
+      if (surface) props.onOpenSurface(props.scope, { surfaceId: action.surfaceId, surface });
+      return;
+    }
+    const result = await requests
+      .runAction(props.scope, action, undefined)
+      .finally(() => setBusy(false));
+    if (result?.surface) {
+      props.onOpenSurface(props.scope, { surfaceId: undefined, surface: result.surface });
+    }
+  };
+  return actions.map((action) =>
+    action.icon === undefined ? (
+      <Button
+        key={action.id}
+        size="compact"
+        label={action.label}
+        tone={action.kind === "plugin" && action.tone === "danger" ? "danger" : "secondary"}
+        disabled={busy}
+        onPress={() => void choose(action)}
+      />
+    ) : (
+      <IconButton
+        key={action.id}
+        icon={PLUGIN_ICON_SYMBOLS[action.icon]}
+        accessibilityLabel={action.label}
+        disabled={busy}
+        onPress={() => void choose(action)}
+      />
+    ),
   );
 }
 

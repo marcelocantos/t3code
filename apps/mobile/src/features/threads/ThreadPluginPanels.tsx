@@ -36,7 +36,7 @@ import {
   pluginFrameAgentKey,
   type PluginAgentControls,
 } from "../plugins/PluginPanels";
-import { pluginAgentRunState } from "../plugins/pluginRowMenu";
+import { PLUGIN_ICON_SYMBOLS, pluginAgentRunState } from "../plugins/pluginRowMenu";
 
 /** The message each row's agent action last sent, by thread key and row key, for this session. */
 const sentAgentPromptsAtom = Atom.make<
@@ -193,18 +193,6 @@ export function ThreadPluginPanels({ threadRef }: { threadRef: ScopedThreadRef }
   );
 }
 
-/** SF Symbol names; Android maps the same names to Tabler icons. */
-const COMPOSER_SYMBOLS = {
-  pencil: "pencil",
-  paintbrush: "paintbrush",
-  diagram: "flowchart",
-  chart: "chart.bar.xaxis",
-  image: "photo",
-  document: "doc.text",
-  bot: "robot",
-  target: "target",
-} as const satisfies Record<PluginComposerIcon, string>;
-
 /** The fragment a plugin page reads to know it was opened from the composer. */
 const COMPOSER_FRAGMENT = "#t3-composer";
 
@@ -281,7 +269,7 @@ function ComposerPluginButton(props: {
       }
     >
       <SymbolView
-        name={props.icon === undefined ? "pencil" : COMPOSER_SYMBOLS[props.icon]}
+        name={props.icon === undefined ? "pencil" : PLUGIN_ICON_SYMBOLS[props.icon]}
         size={Math.round((props.size === "large" ? 26 : 20) * scale)}
         weight="regular"
         tintColorClassName="accent-icon"

@@ -5,6 +5,7 @@ import {
   PLUGIN_INSTRUCTIONS_MAX_BYTES,
   PluginCompletionMatch,
   PluginLinkPrefix,
+  PluginPanel,
   acceptPluginInstruction,
   pluginCompletionTargets,
   pluginInstructionBlocks,
@@ -134,5 +135,33 @@ describe("pluginInstructionBlocks", () => {
       { id: "github.com/acme/b", text: "from b" },
       { id: "github.com/acme/d", text: "from d" },
     ]);
+  });
+});
+
+describe("PluginPanel header actions", () => {
+  const valid = Schema.is(PluginPanel);
+  const list = { id: "docs", title: "Orthograph", rows: [], filters: [], filter: "all" };
+  const create = { kind: "plugin", id: "new", label: "New drawing", icon: "pencil" } as const;
+
+  it("accepts up to three plugin or surface buttons on either panel kind", () => {
+    expect(valid(list)).toBe(true);
+    expect(valid({ ...list, actions: [create] })).toBe(true);
+    expect(
+      valid({
+        kind: "web",
+        id: "canvas",
+        title: "Orthograph",
+        path: "/app",
+        actions: [{ kind: "surface", id: "open", label: "Open", surfaceId: "picker" }],
+      }),
+    ).toBe(true);
+    expect(valid({ ...list, actions: [create, create, create, create] })).toBe(false);
+  });
+
+  it("refuses kinds that need a row and icons the clients cannot draw", () => {
+    expect(
+      valid({ ...list, actions: [{ kind: "agent", id: "ask", label: "Ask", prompt: "Draw" }] }),
+    ).toBe(false);
+    expect(valid({ ...list, actions: [{ ...create, icon: "rocket" }] })).toBe(false);
   });
 });

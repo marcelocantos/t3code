@@ -275,6 +275,31 @@ export const PluginAction = Schema.Union([
 export type PluginAction = typeof PluginAction.Type;
 export type PluginLeafAction = typeof LeafAction.Type;
 
+/** Icons both clients draw, so two plugins' buttons can differ. */
+export const PluginComposerIcon = Schema.Literals([
+  "pencil",
+  "paintbrush",
+  "diagram",
+  "chart",
+  "image",
+  "document",
+  "bot",
+  "target",
+]);
+export type PluginComposerIcon = typeof PluginComposerIcon.Type;
+/**
+ * A button at the right of a panel's heading. Its action and surface requests carry no `rowId`.
+ * With an `icon` it is drawn as that icon, labelled by `label`; without one, as its label.
+ */
+export const PluginHeaderAction = Schema.Union([
+  Schema.Struct({ ...PluginRequestAction.fields, icon: Schema.optional(PluginComposerIcon) }),
+  Schema.Struct({ ...PluginSurfaceAction.fields, icon: Schema.optional(PluginComposerIcon) }),
+]);
+export type PluginHeaderAction = typeof PluginHeaderAction.Type;
+const HeaderActions = Schema.optional(
+  Schema.Array(PluginHeaderAction).check(Schema.isMaxLength(3)),
+);
+
 export const PluginPanelRow = Schema.Struct({
   id: Id,
   label: Label,
@@ -303,22 +328,11 @@ const NativePluginPanel = Schema.Struct({
   id: Id,
   title: Label,
   supersedes: Supersedes,
+  actions: HeaderActions,
   rows: Schema.Array(PluginPanelRow).check(Schema.isMaxLength(2000)),
   filters: Schema.Array(Schema.Struct({ id: Id, label: Label })).check(Schema.isMaxLength(20)),
   filter: Id,
 });
-/** Icons both clients draw, so two plugins' composer buttons can differ. */
-export const PluginComposerIcon = Schema.Literals([
-  "pencil",
-  "paintbrush",
-  "diagram",
-  "chart",
-  "image",
-  "document",
-  "bot",
-  "target",
-]);
-export type PluginComposerIcon = typeof PluginComposerIcon.Type;
 export const PluginPanel = Schema.Union([
   NativePluginPanel,
   Schema.Struct({
@@ -326,6 +340,7 @@ export const PluginPanel = Schema.Union([
     id: Id,
     title: Label,
     supersedes: Supersedes,
+    actions: HeaderActions,
     path: Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(2048)),
     height: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 200, maximum: 1200 }))),
     /** Adds a composer button that opens this page, with `#t3-composer`, in a modal. */
@@ -439,7 +454,8 @@ export const PluginPanelActionInput = Schema.Struct({
   target: PluginPanelTarget,
   pluginId: Id,
   panelId: Id,
-  rowId: Id,
+  /** Absent for a panel header button. */
+  rowId: Schema.optional(Id),
   actionId: Id,
   /** The surface the action was invoked from, if any. */
   surfaceId: Schema.optional(Id),
@@ -451,7 +467,8 @@ export const PluginPanelSurfaceInput = Schema.Struct({
   target: PluginPanelTarget,
   pluginId: Id,
   panelId: Id,
-  rowId: Id,
+  /** Absent for a panel header button. */
+  rowId: Schema.optional(Id),
   surfaceId: Id,
   /** The list item that requested a child surface. */
   itemId: Schema.optional(Id),

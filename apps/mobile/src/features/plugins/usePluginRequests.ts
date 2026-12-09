@@ -21,7 +21,8 @@ export interface PluginRowScope {
   readonly target: PluginPanelTarget;
   readonly pluginId: string;
   readonly panelId: string;
-  readonly rowId: string;
+  /** Absent for the panel's header buttons. */
+  readonly rowId?: string;
 }
 
 type DateAction = Extract<PluginLeafAction, { kind: "date" }>;

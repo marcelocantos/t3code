@@ -9,6 +9,7 @@ import type {
   MessageId,
   OrchestrationV2RunStatus,
   PluginAction,
+  PluginComposerIcon,
   PluginLeafAction,
   RunId,
 } from "@t3tools/contracts";
@@ -172,3 +173,15 @@ export function pluginPanelHeight(stored: number | undefined, fallback: number):
   const value = typeof stored === "number" && Number.isFinite(stored) ? stored : fallback;
   return Math.min(PLUGIN_PANEL_HEIGHT.max, Math.max(PLUGIN_PANEL_HEIGHT.min, Math.round(value)));
 }
+
+/** SF Symbol names for plugin icons; Android maps the same names to Tabler icons. */
+export const PLUGIN_ICON_SYMBOLS = {
+  pencil: "pencil",
+  paintbrush: "paintbrush",
+  diagram: "flowchart",
+  chart: "chart.bar.xaxis",
+  image: "photo",
+  document: "doc.text",
+  bot: "robot",
+  target: "target",
+} as const satisfies Record<PluginComposerIcon, string>;

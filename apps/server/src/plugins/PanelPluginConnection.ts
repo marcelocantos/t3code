@@ -60,7 +60,7 @@ export type PluginRequestFrame =
   | {
       readonly type: "action";
       readonly panelId: string;
-      readonly rowId: string;
+      readonly rowId?: string | undefined;
       readonly actionId: string;
       readonly surfaceId?: string | undefined;
       readonly value?: unknown;
@@ -68,7 +68,7 @@ export type PluginRequestFrame =
   | {
       readonly type: "surface";
       readonly panelId: string;
-      readonly rowId: string;
+      readonly rowId?: string | undefined;
       readonly surfaceId: string;
       readonly itemId?: string | undefined;
     }
