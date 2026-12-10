@@ -15,15 +15,17 @@ const APP_VARIANT = resolveAppVariant(repoEnv.APP_VARIANT);
 // The official identifiers cannot be signed outside T3's team, so the mobile fork installs beside
 // the official app instead of replacing it as the desktop fork does.
 const isPluginBuild = parsePluginBuildMode(repoEnv.T3CODE_PLUGIN_BUILD) === "plugins";
-// Installed beside the official app, signed by the fork maintainer's Personal Team (docs/operations/panel-plugins.md).
+// Installed beside the official app, signed by the fork maintainer's paid team (docs/operations/panel-plugins.md).
+// A Personal Team's 7-day profiles make iOS ask for developer trust again after reinstalls.
 const PLUGIN_BUILD_IDENTITY = {
   appName: "T3 Code+",
   scheme: "t3code-plugins",
   appId: "com.marcelocantos.t3code.plugins",
-  appleTeamId: "WG8QTTL954",
+  appleTeamId: "N29CRQ669R",
 } as const;
 const isIosPersonalTeamBuild = repoEnv.T3CODE_IOS_PERSONAL_TEAM === "1";
-// Personal Teams cannot sign extension targets, App Groups, push or Sign in with Apple.
+// Personal Teams cannot sign extension targets, App Groups, push or Sign in with Apple; the fork
+// also leaves them out because their identifiers belong to T3's team.
 const isIosReducedCapabilityBuild = isIosPersonalTeamBuild || isPluginBuild;
 const runtimeVersionPolicy =
   process.env.MOBILE_VERSION_POLICY ??

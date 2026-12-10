@@ -58,7 +58,7 @@ it("gives the plugin build its own identity beside the official app", async () =
   expect(config.ios?.bundleIdentifier).toBe(identifier);
   expect(config.android?.package).toBe(identifier);
   expect(config.ios?.appleTeamId).not.toBe("ARK85ZXQ4Z");
-  // A Personal Team cannot claim T3's domains, and upstream's OTA bundle lacks the panel renderers.
+  // The fork cannot claim T3's domains, and upstream's OTA bundle lacks the panel renderers.
   expect(config.ios?.associatedDomains).toBeUndefined();
   expect(config.updates?.enabled).toBe(false);
   expect(config.extra?.iosPersonalTeamBuild).toBe(true);

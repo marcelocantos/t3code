@@ -53,7 +53,7 @@ Keep the team and the bundle identifier unchanged between releases. macOS ties p
 
 ### Mobile
 
-`T3CODE_PLUGIN_BUILD=1` gives the mobile app the matching identity: `com.marcelocantos.t3code.plugins`, **T3 Code+**, scheme `t3code-plugins`, signed by the maintainer's Personal Team. It installs beside the store app and never checks the upstream OTA feed. A Personal Team cannot sign extension targets, App Groups, push or associated domains, so the build has no widgets, share extension or push notifications, and `app.t3.codes` links keep opening the official app. Unlike the desktop fork it cannot replace the official app, because the official identifiers only sign inside T3's team.
+`T3CODE_PLUGIN_BUILD=1` gives the mobile app the matching identity: `com.marcelocantos.t3code.plugins`, **T3 Code+**, scheme `t3code-plugins`, signed by the maintainer's paid team, so iOS does not ask to trust the developer after each reinstall as it does for a Personal Team's 7-day profiles. It installs beside the store app and never checks the upstream OTA feed. The extension targets, App Groups, push and associated domains belong to T3's team, so the build has no widgets, share extension or push notifications, and `app.t3.codes` links keep opening the official app. Unlike the desktop fork it cannot replace the official app, because the official identifiers only sign inside T3's team.
 
 Both builds bundle the JavaScript, so no Metro server is needed. Run them from `apps/mobile`.
 
@@ -80,7 +80,7 @@ xcodebuild -workspace ios/T3Code.xcworkspace -scheme T3Code -configuration Relea
 xcrun devicectl device install app --device <coredevice id> "$DERIVED"/Build/Products/Release-iphoneos/T3Code.app
 ```
 
-Keep derived data outside the repository: Swift package checkouts under it carry TypeScript that `vp run typecheck` would otherwise pick up. `xcodebuild` takes the hardware UDID and `devicectl` the CoreDevice identifier; `xcrun devicectl list devices` shows both. The first launch needs the developer profile trusted under Settings → General → VPN & Device Management.
+Keep derived data outside the repository: Swift package checkouts under it carry TypeScript that `vp run typecheck` would otherwise pick up. `xcodebuild` takes the hardware UDID and `devicectl` the CoreDevice identifier; `xcrun devicectl list devices` shows both.
 
 Both builds read the public relay and Clerk values from the environment, like the release workflow does from `.env.example`: set `T3CODE_RELAY_URL`, `T3CODE_CLERK_PUBLISHABLE_KEY` and `T3CODE_CLERK_JWT_TEMPLATE` for the prebuild, or T3 Connect sign-in has nothing to talk to. Sign in with an email code: T3's Clerk instance only accepts the official apps' OAuth callback URLs, so Google, Apple, GitHub and Microsoft sign-in fail with a redirect URL error in the fork. Direct pairing from the desktop's Settings → Sharing & access also works once that environment has Network access on.
 
