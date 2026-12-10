@@ -62,6 +62,7 @@ it("gives the plugin build its own identity beside the official app", async () =
   expect(config.ios?.associatedDomains).toBeUndefined();
   expect(config.updates?.enabled).toBe(false);
   expect(config.extra?.iosPersonalTeamBuild).toBe(true);
+  expect(config.extra?.pluginBuild).toBe(true);
   expect(appleAppSiteAssociation.applinks.details[0]?.appIDs.join()).not.toContain(identifier);
 });
 

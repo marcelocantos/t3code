@@ -496,6 +496,7 @@ const config: ExpoConfig = {
   ],
   extra: {
     appVariant: APP_VARIANT,
+    pluginBuild: isPluginBuild,
     iosPersonalTeamBuild: isIosReducedCapabilityBuild,
     relay: {
       url: repoEnv.T3CODE_RELAY_URL ?? null,
