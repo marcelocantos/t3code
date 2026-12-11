@@ -132,13 +132,16 @@ export const readProviderStatusCache = Effect.fn("providerStatusCache.readProvid
   },
 );
 
+/** `badge` is for readers outside T3 (the usage plugin); decoding ignores it. */
 export const writeProviderStatusCache = (input: {
   readonly filePath: string;
   readonly provider: ServerProvider;
+  readonly badge?: string | undefined;
 }) => {
   const { updateState: _updateState, ...cacheableProvider } = input.provider;
+  const contents = input.badge ? { ...cacheableProvider, badge: input.badge } : cacheableProvider;
   return writeFileStringAtomically({
     filePath: input.filePath,
-    contents: `${JSON.stringify(cacheableProvider, null, 2)}\n`,
+    contents: `${JSON.stringify(contents, null, 2)}\n`,
   });
 };

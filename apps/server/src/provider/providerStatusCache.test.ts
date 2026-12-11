@@ -8,7 +8,16 @@ import {
 import { createModelCapabilities } from "@t3tools/shared/model";
 import { assert, it } from "@effect/vitest";
 
-import { hydrateCachedProvider, isCachedProviderCorrelated } from "./providerStatusCache.ts";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
+
+import {
+  hydrateCachedProvider,
+  isCachedProviderCorrelated,
+  readProviderStatusCache,
+  writeProviderStatusCache,
+} from "./providerStatusCache.ts";
 
 const emptyCapabilities = createModelCapabilities({ optionDescriptors: [] });
 const CODEX_DRIVER = ProviderDriverKind.make("codex");
@@ -32,6 +41,23 @@ const makeProvider = (
 });
 
 it.layer(NodeServices.layer)("providerStatusCache", (it) => {
+  it.effect("writes the badge for outside readers and still decodes the cache", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const dir = yield* fs.makeTempDirectoryScoped();
+      const filePath = path.join(dir, "claudeAgent2.json");
+      const provider = makeProvider(CODEX_DRIVER, { displayName: "Codex (hub)" });
+
+      yield* writeProviderStatusCache({ filePath, provider, badge: "CH" });
+
+      const raw = JSON.parse(yield* fs.readFileString(filePath)) as { badge?: string };
+      assert.strictEqual(raw.badge, "CH");
+      const decoded = yield* readProviderStatusCache(filePath);
+      assert.strictEqual(decoded?.displayName, "Codex (hub)");
+    }).pipe(Effect.scoped),
+  );
+
   it("hydrates cached provider status while preserving current settings-derived models", () => {
     const cachedCodex = makeProvider(CODEX_DRIVER, {
       checkedAt: "2026-04-10T12:00:00.000Z",

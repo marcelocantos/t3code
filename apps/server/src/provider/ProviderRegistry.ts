@@ -29,6 +29,7 @@ import * as Stream from "effect/Stream";
 import * as Semaphore from "effect/Semaphore";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { providerInstanceBadge } from "@t3tools/shared/providerInstanceDisplay";
 
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
 import * as ModelManifest from "./ModelManifest.ts";
@@ -589,6 +590,7 @@ export const layer = Layer.effect(
 
     const persistProvider = Effect.fn("ProviderRegistry.persistProvider")(function* (
       provider: ServerProvider,
+      siblings: ReadonlyArray<ServerProvider>,
     ) {
       const key = snapshotInstanceKey(provider);
       const filePath = yield* resolveProviderStatusCachePath({
@@ -600,7 +602,11 @@ export const layer = Layer.effect(
         workspaceRescannedAt: _workspaceRescannedAt,
         ...machineProvider
       } = provider;
-      yield* writeProviderStatusCache({ filePath, provider: machineProvider }).pipe(
+      yield* writeProviderStatusCache({
+        filePath,
+        provider: machineProvider,
+        badge: providerInstanceBadge(provider, siblings),
+      }).pipe(
         Effect.provideService(FileSystem.FileSystem, fileSystem),
         Effect.provideService(Path.Path, path),
         Effect.tapError(Effect.logError),
@@ -672,7 +678,22 @@ export const layer = Layer.effect(
 
       if (haveProvidersChanged(previousProviders, providers)) {
         if (options?.persist !== false) {
-          yield* Effect.forEach(providersToPersist, persistProvider, {
+          // A sibling arriving or leaving changes other instances' badges, so rewrite those too.
+          const badgeChanged = (provider: ServerProvider) => {
+            const key = snapshotInstanceKey(provider);
+            const previous = previousProviders.find(
+              (candidate) => snapshotInstanceKey(candidate) === key,
+            );
+            return (
+              previous === undefined ||
+              providerInstanceBadge(previous, previousProviders) !==
+                providerInstanceBadge(provider, providers)
+            );
+          };
+          const toPersist = providers.filter(
+            (provider) => providersToPersist.includes(provider) || badgeChanged(provider),
+          );
+          yield* Effect.forEach(toPersist, (provider) => persistProvider(provider, providers), {
             concurrency: "unbounded",
             discard: true,
           });

@@ -1,9 +1,10 @@
-import { ProviderDriverKind } from "@t3tools/contracts";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
   normalizeProviderAccentColor,
   providerAccentForegroundColor,
+  providerInstanceBadge,
   providerInstanceInitials,
   shouldShowInstanceBadge,
 } from "./providerInstanceDisplay.ts";
@@ -86,5 +87,31 @@ describe("shouldShowInstanceBadge", () => {
     expect(shouldShowInstanceBadge(disabled, [enabled, disabled])).toBe(true);
     expect(shouldShowInstanceBadge(disabled, [disabled, { ...disabled }])).toBe(true);
     expect(shouldShowInstanceBadge(disabled, [disabled])).toBe(false);
+  });
+});
+
+describe("providerInstanceBadge", () => {
+  const claudeAgent = ProviderDriverKind.make("claudeAgent");
+  const personal = {
+    instanceId: ProviderInstanceId.make("claudeAgent"),
+    driver: claudeAgent,
+    displayName: "Claude",
+    enabled: true,
+  };
+  const canticode = {
+    instanceId: ProviderInstanceId.make("claudeAgent2"),
+    driver: claudeAgent,
+    displayName: "Claude (Canticode)",
+    enabled: true,
+  };
+
+  it("badges each of two accounts on one driver with its initials", () => {
+    expect(providerInstanceBadge(canticode, [personal, canticode])).toBe("CC");
+    expect(providerInstanceBadge(personal, [personal, canticode])).toBe("CL");
+  });
+
+  it("draws no badge for a lone instance without an accent", () => {
+    expect(providerInstanceBadge(personal, [personal])).toBeUndefined();
+    expect(providerInstanceBadge({ ...personal, accentColor: "#123456" }, [personal])).toBe("CL");
   });
 });
