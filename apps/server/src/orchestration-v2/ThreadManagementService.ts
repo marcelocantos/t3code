@@ -116,6 +116,7 @@ export function withCreationProvenance(
     }
     case "message.dispatch":
     case "runtime-request.respond":
+    case "message.edit":
     case "thread.fork":
     case "thread.merge_back":
     case "delegated_task.request":
@@ -874,6 +875,16 @@ const make = Effect.gen(function* () {
               projectId: projection.thread.projectId,
               commandId: command.commandId,
               instanceId: (command.modelSelection ?? projection.thread.modelSelection).instanceId,
+            }),
+          ),
+        );
+      case "message.edit":
+        return orchestrator.getThreadRecords(command.threadId, []).pipe(
+          Effect.flatMap((projection) =>
+            assertProviderInstanceEnabled({
+              projectId: projection.thread.projectId,
+              commandId: command.commandId,
+              instanceId: projection.thread.modelSelection.instanceId,
             }),
           ),
         );

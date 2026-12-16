@@ -66,6 +66,7 @@ export const indexedMessageCondition = (sql: SqlClient.SqlClient, row = "message
     OR (
       ${row}.role = 'user'
       AND COALESCE(json_extract(${row}.payload_json, '$.createdBy'), 'user') = 'user'
+      AND json_extract(${row}.payload_json, '$.correctsMessageId') IS NULL
     )
   )
   AND NOT EXISTS (

@@ -77,6 +77,8 @@ export interface ChatMessage {
   readonly id: MessageId;
   readonly role: "user" | "assistant" | "system";
   readonly text: string;
+  /** The text before the first edit. Absent until the message is edited or amended. */
+  readonly originalText?: string;
   readonly attachments?: ReadonlyArray<ChatAttachment> | undefined;
   readonly mediaSizes?: import("@t3tools/contracts").OrchestrationV2MessageMediaSizes | undefined;
   readonly runId: RunId | null;

@@ -12,6 +12,7 @@ import {
   turnItemIsWorkspacePreparation,
 } from "../state/turnItemPresentation.ts";
 import { formatSubagentDisplayTitle, subagentGroupSummary } from "../state/subagentDisplay.ts";
+import { foldRevisionRows } from "@t3tools/shared/messageEdit";
 import {
   isLiveSubagentTurnItem,
   createSubagentWakeMatcher,
@@ -152,6 +153,8 @@ export interface ThreadFeedMessage {
   readonly id: MessageId;
   readonly role: "user" | "assistant";
   readonly text: string;
+  /** The text before the first edit. Absent until the message is edited or amended. */
+  readonly originalText?: string;
   readonly attachments: ReadonlyArray<ChatAttachment>;
   readonly mediaSizes?: import("@t3tools/contracts").OrchestrationV2MessageMediaSizes | undefined;
   readonly runId: RunId | null;
@@ -3357,6 +3360,7 @@ export function buildThreadFeed(
     readonly locale?: string;
   },
 ): ReadonlyArray<ThreadFeedEntry> {
+  visibleTurnItems = foldRevisionRows(visibleTurnItems);
   const anchoredMessages = options?.anchoredMessages ?? [];
   const resolve = options?.resolve ?? mSource;
   const locale = options?.locale;
@@ -3567,6 +3571,7 @@ export function buildThreadFeed(
           id: item.messageId,
           role: item.type === "user_message" ? "user" : "assistant",
           text: item.text,
+          ...(item.originalText === undefined ? {} : { originalText: item.originalText }),
           ...(item.type === "user_message" && item.context ? { context: item.context } : {}),
           attachments: item.attachments ?? [],
           ...(item.type === "assistant_message" && item.mediaSizes

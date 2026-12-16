@@ -335,6 +335,8 @@ const sendsProviderSignOutPrompt = (method: string, payload: unknown): boolean =
   switch (command.type) {
     case "message.dispatch":
       return isProviderSignOutPrompt(command);
+    case "message.edit":
+      return isProviderSignOutPrompt({ text: command.text, attachments: [] });
     case "queued-run.edit":
       return (
         command.attachments !== undefined &&

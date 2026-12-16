@@ -116,6 +116,7 @@ import * as WorktreeSetupTracker from "../project/WorktreeSetupTracker.ts";
 import { withoutParentSpan } from "../serverActivation.ts";
 import { recordThreadOpen } from "@t3tools/shared/paletteSearch";
 import { isSlashCommand } from "@t3tools/shared/composerTrigger";
+import { editNote } from "@t3tools/shared/messageEdit";
 import {
   isAttachmentOnlyBootstrapPrompt,
   replaceComposerContextReferences,
@@ -811,6 +812,7 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "queued-run.reorder":
     case "queued-run.cancel":
     case "queued-run.edit":
+    case "message.edit":
     case "runtime-request.respond":
     case "runtime-request.delivery.fail":
     case "thread.user-input.dismiss":
@@ -3479,6 +3481,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           type: "user_message",
           messageId: queuedMessage.id,
           text: queuedMessage.text,
+          ...(queuedMessage.originalText === undefined
+            ? {}
+            : { originalText: queuedMessage.originalText }),
+          ...(queuedMessage.editedAt === undefined ? {} : { editedAt: queuedMessage.editedAt }),
+          ...(queuedMessage.correctsMessageId === undefined
+            ? {}
+            : { correctsMessageId: queuedMessage.correctsMessageId }),
           attachments: queuedMessage.attachments,
           ...(queuedMessage.context ? { context: queuedMessage.context } : {}),
           createdBy: queuedMessage.createdBy,
@@ -7569,6 +7578,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           nodeId: messageInput.nodeId,
           role: "user",
           text: input.text,
+          ...(input.command.type === "message.dispatch" &&
+          input.command.correctsMessageId !== undefined
+            ? { correctsMessageId: input.command.correctsMessageId }
+            : {}),
           attachments: input.attachments,
           ...(input.context ? { context: input.context } : {}),
           streaming: false,
@@ -7600,6 +7613,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           updatedAt: now,
           type: "user_message",
           messageId: input.messageId,
+          ...(input.command.type === "message.dispatch" &&
+          input.command.correctsMessageId !== undefined
+            ? { correctsMessageId: input.command.correctsMessageId }
+            : {}),
           inputIntent:
             input.command.type === "queued-message.promote-to-steer"
               ? "promoted_queued_to_steer"
@@ -9415,6 +9432,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         nodeId: rootNodeId,
         role: "user",
         text: dispatchText,
+        ...(command.correctsMessageId === undefined
+          ? {}
+          : { correctsMessageId: command.correctsMessageId }),
         ...(command.context ? { context: command.context } : {}),
         attachments: command.attachments,
         streaming: false,
@@ -9837,6 +9857,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         nodeId: rootNodeId,
         role: "user",
         text: dispatchText,
+        ...(command.correctsMessageId === undefined
+          ? {}
+          : { correctsMessageId: command.correctsMessageId }),
         ...(command.context ? { context: command.context } : {}),
         attachments: command.attachments,
         streaming: false,
@@ -9872,6 +9895,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         messageId: command.messageId,
         inputIntent: "turn_start",
         text: dispatchText,
+        ...(command.correctsMessageId === undefined
+          ? {}
+          : { correctsMessageId: command.correctsMessageId }),
         ...(command.context ? { context: command.context } : {}),
         attachments: command.attachments,
         ...(freshContext ? { freshContext: true } : {}),
@@ -10700,6 +10726,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       nodeId: rootNodeId,
       role: "user",
       text: dispatchText,
+      ...(command.correctsMessageId === undefined
+        ? {}
+        : { correctsMessageId: command.correctsMessageId }),
       ...(command.context ? { context: command.context } : {}),
       attachments: command.attachments,
       streaming: false,
@@ -10735,6 +10764,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       messageId: command.messageId,
       inputIntent: "turn_start",
       text: dispatchText,
+      ...(command.correctsMessageId === undefined
+        ? {}
+        : { correctsMessageId: command.correctsMessageId }),
       ...(command.context ? { context: command.context } : {}),
       attachments: command.attachments,
       ...(run.contextHandoffId === null
@@ -14329,6 +14361,146 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         } satisfies PendingOrchestrationEffectV2,
       ]);
     }
+  });
+
+  const dispatchMessageEdit = Effect.fn("Orchestrator.dispatchMessageEdit")(function* (
+    command: Extract<OrchestrationV2Command, { readonly type: "message.edit" }>,
+    events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
+    effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
+  ) {
+    if (command.text.trim().length === 0) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: "An edited message cannot be empty.",
+      });
+    }
+    const projection = yield* loadProjectionForCommand(command, ["runs", "messages", "turnItems"], {
+      turnItemTypes: ["user_message"],
+      messageRoles: ["user"],
+    });
+    const message = projection.messages.find((candidate) => candidate.id === command.messageId);
+    if (message === undefined || message.role !== "user") {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: `Message ${command.messageId} is not a user message.`,
+      });
+    }
+    if (
+      message.createdBy !== "user" ||
+      message.correctsMessageId !== undefined ||
+      message.notification !== undefined ||
+      message.delegatedCompletion !== undefined ||
+      message.scheduledTaskId !== undefined ||
+      message.context?.guest !== undefined
+    ) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: "Only a message you sent can be edited.",
+      });
+    }
+    const current = message.text;
+    if (current === command.text) {
+      yield* emit(
+        events,
+        command,
+      )({
+        type: "thread.metadata-updated",
+        threadId: command.threadId,
+        occurredAt: yield* DateTime.now,
+        payload: projection.thread,
+      });
+      return;
+    }
+    const turnItem = projection.turnItems.find(
+      (candidate) => candidate.type === "user_message" && candidate.messageId === message.id,
+    );
+    const run =
+      message.runId === null
+        ? undefined
+        : projection.runs.find((candidate) => candidate.id === message.runId);
+    const now = yield* DateTime.now;
+    const edited = {
+      ...message,
+      text: command.text,
+      originalText: message.originalText ?? current,
+      editedAt: now,
+      updatedAt: now,
+    };
+    const emitEvent = emit(events, command);
+    yield* emitEvent({
+      type: "message.updated",
+      threadId: command.threadId,
+      ...(message.runId === null ? {} : { runId: message.runId }),
+      ...(message.nodeId === null ? {} : { nodeId: message.nodeId }),
+      ...(run === undefined ? {} : { providerInstanceId: run.providerInstanceId }),
+      occurredAt: now,
+      payload: edited,
+    });
+    if (turnItem?.type === "user_message") {
+      yield* emitEvent({
+        type: "turn-item.updated",
+        threadId: command.threadId,
+        ...(message.runId === null ? {} : { runId: message.runId }),
+        ...(message.nodeId === null ? {} : { nodeId: message.nodeId }),
+        ...(run === undefined ? {} : { providerInstanceId: run.providerInstanceId }),
+        occurredAt: now,
+        payload: {
+          ...turnItem,
+          text: command.text,
+          originalText: turnItem.originalText ?? message.originalText ?? current,
+          editedAt: now,
+          updatedAt: now,
+        },
+      });
+    }
+    // A queued message has not reached the agent. Replacing its text is the
+    // one delivery; a note would send the request twice.
+    if (run?.status === "queued") return;
+
+    const ownerMessages = projection.messages.filter(
+      (candidate) =>
+        candidate.role === "user" &&
+        candidate.createdBy === "user" &&
+        candidate.correctsMessageId === undefined &&
+        candidate.notification === undefined &&
+        candidate.scheduledTaskId === undefined,
+    );
+    const position = String(
+      Math.max(1, ownerMessages.findIndex((candidate) => candidate.id === message.id) + 1),
+    );
+    const recent = ownerMessages.slice(-50);
+    const others = recent.flatMap((candidate) => {
+      if (candidate.id === message.id) return [];
+      const texts = [candidate.text];
+      if (candidate.originalText !== undefined && candidate.originalText !== candidate.text) {
+        texts.push(candidate.originalText);
+      }
+      return texts.flatMap((text) => {
+        const words = text.split(/\s+/u).filter((word) => word.length > 0);
+        return words.length > 0 ? [words] : [];
+      });
+    });
+    const was = current;
+    yield* dispatchMessage(
+      {
+        type: "message.dispatch",
+        commandId: command.commandId,
+        createdBy: command.createdBy,
+        creationSource: command.creationSource,
+        threadId: command.threadId,
+        messageId: MessageId.make(`${command.commandId}:note`),
+        text: editNote(command.device, was, command.text, position, others),
+        attachments: [],
+        correctsMessageId: command.messageId,
+        deliveryIntent: "auto",
+        dispatchMode: { type: "start_immediately" },
+      },
+      events,
+      effects,
+    );
   });
 
   const subagentCount = (threadId: ThreadId) =>
@@ -18709,6 +18881,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         break;
       case "queued-run.edit":
         yield* dispatchQueuedRunEdit(command, events, effects);
+        break;
+      case "message.edit":
+        yield* dispatchMessageEdit(command, events, effects);
         break;
       case "run.output.submit":
         yield* dispatchRunOutputSubmit(command, events);

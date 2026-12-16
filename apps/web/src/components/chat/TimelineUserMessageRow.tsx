@@ -3,7 +3,7 @@ import { InlineAudioPreview } from "../files/InlineAudioPreview";
 import { filePreviewKind } from "@t3tools/shared/filePreview";
 import { voiceMessageDuration } from "@t3tools/shared/speech";
 import type { MarkdownExtensions } from "~/markdown/wordsHast";
-import { part, plural, T, useGT, useMessages, Var } from "gt-react";
+import { msg, part, plural, T, useGT, useMessages, Var } from "gt-react";
 import { findRevealRef } from "./markdownFindContext";
 import {
   type EnvironmentId,
@@ -18,12 +18,16 @@ import {
   resolveUserMessagePresentation,
   splitUserMessageFileQuotes,
 } from "@t3tools/client-runtime/user-message";
+import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { Link } from "@tanstack/react-router";
 import { useQuietThreadShellSelector } from "../../state/entities";
 import { useEnvironment, useEnvironmentMachines } from "../../state/environments";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
+import { threadEnvironment } from "../../state/threads";
+import { useAtomCommand } from "../../state/use-atom-command";
+import { EditedMessageBody, MessageEditForm } from "./EditedMessage";
 import { replaceComposerContextReferences } from "@t3tools/shared/composerContextReferences";
 import { composerFileLinksToPlainText } from "@t3tools/shared/composerInlineTokens";
 import { memo, use, useState, type ReactNode } from "react";
@@ -627,6 +631,85 @@ function UserMessageProjectedStatus({ row }: { row: Extract<TimelineRow, { kind:
       <span className="rounded-full border border-destructive/25 bg-destructive/8 px-1.5 py-0.5 text-3xs font-medium text-destructive">
         {status}
       </span>
+    </div>
+  );
+}
+
+function UserMessageText(props: {
+  readonly text: string;
+  readonly originalText?: string;
+  readonly canEdit: boolean;
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId | null;
+  readonly messageId: MessageId;
+  readonly children: ReactNode;
+}) {
+  const gt = useGT();
+  const m = useMessages();
+  const editSentMessage = useAtomCommand(threadEnvironment.editSentMessage, {
+    reportFailure: false,
+  });
+  const [editing, setEditing] = useState(false);
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  if (editing && props.threadId !== null) {
+    return (
+      <MessageEditForm
+        text={props.text}
+        pending={pending}
+        error={error}
+        onCancel={() => {
+          setEditing(false);
+          setError(null);
+        }}
+        onSubmit={(text) => {
+          const threadId = props.threadId;
+          if (threadId === null || pending) return;
+          setPending(true);
+          setError(null);
+          void editSentMessage({
+            environmentId: props.environmentId,
+            input: {
+              threadId,
+              messageId: props.messageId,
+              text,
+              device: "Web",
+              creationSource: "web",
+            },
+          })
+            .then((result) => {
+              if (result._tag === "Failure") {
+                setError(m(msg("Could not save this edit.")));
+                return;
+              }
+              setEditing(false);
+            })
+            .catch((caught: unknown) => {
+              setError(thrownErrorMessage(caught, m) ?? m(msg("Could not save this edit.")));
+            })
+            .finally(() => setPending(false));
+        }}
+      />
+    );
+  }
+  return (
+    <div className="flex flex-col gap-3">
+      <EditedMessageBody
+        text={props.text}
+        {...(props.originalText === undefined ? {} : { originalText: props.originalText })}
+        marker="edited"
+      >
+        {props.children}
+      </EditedMessageBody>
+      {props.canEdit ? (
+        <button
+          type="button"
+          onClick={() => setEditing(true)}
+          className="self-end text-xs font-medium underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-ring"
+        >
+          {gt`Edit`}
+        </button>
+      ) : null}
     </div>
   );
 }
@@ -1346,14 +1429,30 @@ function UserTimelineRow({
               ) : null}
               {fileCardsOnly || audioOnly ? null : (
                 <div onCopyCapture={onBodyCopyCapture}>
-                  <CollapsibleUserMessageBody
-                    text={body.text}
-                    quotes={body.quotes}
-                    renderContextReference={renderContextReference}
-                    skills={ctx.skills}
-                    markdownCwd={ctx.markdownCwd}
-                    collapsible={!folded}
-                  />
+                  <UserMessageText
+                    text={resolvedContext.text}
+                    {...(row.message.originalText === undefined
+                      ? {}
+                      : { originalText: row.message.originalText })}
+                    canEdit={
+                      ctx.canOperateThread &&
+                      userMessage.attribution === null &&
+                      !folded &&
+                      ctx.threadRef !== null
+                    }
+                    environmentId={ctx.activeThreadEnvironmentId}
+                    threadId={ctx.threadRef?.threadId ?? null}
+                    messageId={row.message.id}
+                  >
+                    <CollapsibleUserMessageBody
+                      text={body.text}
+                      quotes={body.quotes}
+                      renderContextReference={renderContextReference}
+                      skills={ctx.skills}
+                      markdownCwd={ctx.markdownCwd}
+                      collapsible={!folded}
+                    />
+                  </UserMessageText>
                 </div>
               )}
             </div>

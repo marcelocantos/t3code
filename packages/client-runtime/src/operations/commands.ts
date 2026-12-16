@@ -1341,6 +1341,28 @@ export const retryWorkspacePreparation = Effect.fn("EnvironmentCommands.retryWor
   },
 );
 
+export interface EditSentMessageInput extends ThreadCommandInput {
+  readonly messageId: MessageId;
+  readonly text: string;
+  /** The surface named in the note the agent reads, such as "Web" or "Mobile". */
+  readonly device: string;
+}
+
+export const editSentMessage = Effect.fn("EnvironmentCommands.editSentMessage")(function* (
+  input: EditSentMessageInput,
+) {
+  return yield* dispatch({
+    type: "message.edit",
+    commandId: yield* allocateCommandId(input),
+    createdBy: "user",
+    creationSource: input.creationSource ?? "web",
+    threadId: input.threadId,
+    messageId: input.messageId,
+    text: input.text,
+    device: input.device,
+  });
+});
+
 export const editQueuedRun = Effect.fn("EnvironmentCommands.editQueuedRun")(function* (
   input: EditQueuedRunInput,
 ) {

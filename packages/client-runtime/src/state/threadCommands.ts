@@ -30,6 +30,7 @@ import {
   createThread,
   deleteThread,
   editQueuedRun,
+  editSentMessage,
   interruptThreadTurn,
   forkSideChat,
   forkThreadFromRun,
@@ -306,6 +307,7 @@ export function createThreadEnvironmentAtoms<R, E>(
       retryWorkspacePreparation,
     ),
     editQueuedRun: threadCommand("edit-queued-run", editQueuedRun),
+    editSentMessage: threadCommand("edit-sent-message", editSentMessage),
     loadEarlierHistory: createEnvironmentCommand(runtime, {
       label: "environment-data:commands:thread:load-earlier-history",
       execute: loadEarlierHistory,
