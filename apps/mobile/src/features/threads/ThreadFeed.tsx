@@ -1,4 +1,5 @@
 import { CollapsibleUserMessageBody } from "./CollapsibleUserMessageBody";
+import { EditedMessage } from "./EditedMessage";
 import { msg, T, useGT, useLocale, useMessages } from "gt-react-native";
 import { m } from "../../i18n/messages";
 import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
@@ -2574,16 +2575,28 @@ function renderFeedEntry(
                         }
                         bubbleColor={userBubbleColor}
                       >
-                        <UserMessageContent
+                        <EditedMessage
                           text={renderedText}
+                          {...(message.originalText === undefined
+                            ? {}
+                            : { originalText: message.originalText })}
+                          marker="edited"
+                          canEdit={presentation.attribution === null}
                           environmentId={props.environmentId}
-                          context={message.context}
-                          markdownStyles={styles}
-                          reviewCommentColors={props.reviewCommentColors}
-                          skills={props.skills}
-                          linkHandlers={props.markdownLinkHandlers}
-                          renderImage={props.renderMarkdownImage}
-                        />
+                          threadId={props.threadId}
+                          messageId={message.id}
+                        >
+                          <UserMessageContent
+                            text={renderedText}
+                            environmentId={props.environmentId}
+                            context={message.context}
+                            markdownStyles={styles}
+                            reviewCommentColors={props.reviewCommentColors}
+                            skills={props.skills}
+                            linkHandlers={props.markdownLinkHandlers}
+                            renderImage={props.renderMarkdownImage}
+                          />
+                        </EditedMessage>
                       </CollapsibleUserMessageBody>
                     </MarkdownImageAvailableWidthContext>
                   ) : null}
@@ -2687,18 +2700,29 @@ function renderFeedEntry(
       >
         {renderedText.trim().length > 0 ? (
           <MarkdownImageAvailableWidthContext value={props.markdownContentWidth}>
-            <AssistantMarkdownContent
-              markdown={renderedText}
+            <EditedMessage
+              text={renderedText}
+              {...(message.originalText === undefined
+                ? {}
+                : { originalText: message.originalText })}
+              marker="amended"
               environmentId={props.environmentId}
-              citationSource={{ threadId: props.threadId, messageId: message.id }}
-              onCiteAssistantText={props.onCiteAssistantText}
-              markdownStyles={styles}
-              linkHandlers={props.markdownLinkHandlers}
-              reply={message.projectedItem}
-              onUseArtifactTemplate={props.onUseArtifactTemplate}
-              renderImage={props.renderMarkdownImage}
-              skills={props.skills}
-            />
+              threadId={props.threadId}
+              messageId={message.id}
+            >
+              <AssistantMarkdownContent
+                markdown={renderedText}
+                environmentId={props.environmentId}
+                citationSource={{ threadId: props.threadId, messageId: message.id }}
+                onCiteAssistantText={props.onCiteAssistantText}
+                markdownStyles={styles}
+                linkHandlers={props.markdownLinkHandlers}
+                reply={message.projectedItem}
+                onUseArtifactTemplate={props.onUseArtifactTemplate}
+                renderImage={props.renderMarkdownImage}
+                skills={props.skills}
+              />
+            </EditedMessage>
           </MarkdownImageAvailableWidthContext>
         ) : null}
         <MessageAttachmentList

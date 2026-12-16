@@ -1549,6 +1549,14 @@ export const OrchestrationV2ConversationMessage = Schema.Struct({
   nodeId: Schema.NullOr(NodeId),
   role: Schema.Literals(["user", "assistant", "system"]),
   text: Schema.String,
+  /** Text before the first edit. Absent until someone edits the message. */
+  originalText: Schema.optional(Schema.String),
+  editedAt: Schema.optional(Schema.DateTimeUtc),
+  /**
+   * Set on the word-diff note of an edit. Clients hide the note; the agent
+   * still receives it as this message's text.
+   */
+  correctsMessageId: Schema.optional(MessageId),
   context: Schema.optional(OrchestrationMessageContext),
   attachments: Schema.Array(ChatAttachment),
   streaming: Schema.Boolean,
@@ -1930,6 +1938,9 @@ export const OrchestrationV2TurnItem = Schema.Union([
     freshContext: OrchestrationV2Run.fields.freshContext,
     inputIntent: OrchestrationV2UserMessageInputIntent,
     text: Schema.String,
+    originalText: Schema.optional(Schema.String),
+    editedAt: Schema.optional(Schema.DateTimeUtc),
+    correctsMessageId: Schema.optional(MessageId),
     /** Same as the text of message `messageId`. */
     textOmitted: DedupedBodyMarker,
     context: Schema.optional(OrchestrationMessageContext),
@@ -1944,6 +1955,8 @@ export const OrchestrationV2TurnItem = Schema.Union([
     delivery: Schema.optional(Schema.Literal("async")),
     messageId: MessageId,
     text: Schema.String,
+    originalText: Schema.optional(Schema.String),
+    editedAt: Schema.optional(Schema.DateTimeUtc),
     textOmitted: DedupedBodyMarker,
     attachments: Schema.optional(Schema.Array(ChatAttachment)),
     streaming: Schema.Boolean,
@@ -2792,6 +2805,7 @@ export const OrchestrationV2ConversationMessageJson = OrchestrationV2Conversatio
     ...fields,
     createdAt: Schema.DateTimeUtcFromString,
     updatedAt: Schema.DateTimeUtcFromString,
+    editedAt: Schema.optional(Schema.DateTimeUtcFromString),
   }),
 );
 export type OrchestrationV2ConversationMessageJson =
@@ -2835,6 +2849,9 @@ export const OrchestrationV2TurnItemJson = Schema.Union([
     freshContext: OrchestrationV2Run.fields.freshContext,
     inputIntent: OrchestrationV2UserMessageInputIntent,
     text: Schema.String,
+    originalText: Schema.optional(Schema.String),
+    editedAt: Schema.optional(Schema.DateTimeUtcFromString),
+    correctsMessageId: Schema.optional(MessageId),
     context: Schema.optional(OrchestrationMessageContext),
     attachments: Schema.Array(ChatAttachment),
     modelSwitch: Schema.optional(OrchestrationV2ModelSwitch),
@@ -2847,6 +2864,8 @@ export const OrchestrationV2TurnItemJson = Schema.Union([
     delivery: Schema.optional(Schema.Literal("async")),
     messageId: MessageId,
     text: Schema.String,
+    originalText: Schema.optional(Schema.String),
+    editedAt: Schema.optional(Schema.DateTimeUtcFromString),
     attachments: Schema.optional(Schema.Array(ChatAttachment)),
     streaming: Schema.Boolean,
   }),
@@ -3629,6 +3648,8 @@ export const OrchestrationV2Command = Schema.Union([
     threadId: ThreadId,
     messageId: MessageId,
     text: Schema.String,
+    /** Set when this dispatch is the hidden word-diff note for an edited message. */
+    correctsMessageId: Schema.optional(MessageId),
     context: Schema.optional(OrchestrationMessageContext),
     attachments: Schema.Array(ChatAttachment),
     titleSeed: Schema.optional(TrimmedNonEmptyString),
@@ -3748,6 +3769,16 @@ export const OrchestrationV2Command = Schema.Union([
     text: Schema.String,
     // Replaces all attachments; absent preserves them for older clients editing text.
     attachments: Schema.optional(Schema.Array(ChatAttachment)),
+  }),
+  Schema.Struct({
+    type: Schema.Literal("message.edit"),
+    ...OrchestrationV2CreationFields,
+    commandId: CommandId,
+    threadId: ThreadId,
+    messageId: MessageId,
+    text: Schema.String,
+    /** Shown in the note the agent reads, such as "Web" or "Mobile". */
+    device: TrimmedNonEmptyString.check(Schema.isMaxLength(40), Schema.isPattern(/^[^\r\n]+$/u)),
   }),
   Schema.Struct({
     type: Schema.Literal("runtime-request.respond"),
