@@ -819,21 +819,31 @@ export const OrchestrationV2RunOutput = Schema.Struct({
 });
 export type OrchestrationV2RunOutput = typeof OrchestrationV2RunOutput.Type;
 
-const OrchestrationV2DeliveredMessageRevision = Schema.Struct({
-  messageId: MessageId,
-  revisionId: Schema.NullOr(CommandId),
-});
-const OrchestrationV2RunPromptDelivery = Schema.Struct({
-  attemptId: RunAttemptId,
-  revision: OrchestrationV2DeliveredMessageRevision,
-});
-const OrchestrationV2MessageDeliveryAccepted = Schema.Struct({
-  ...OrchestrationV2DeliveredMessageRevision.fields,
-  prompt: Schema.optional(Schema.Struct({ runId: RunId, attemptId: RunAttemptId })),
-});
+/** The revision of a sent message that is about to go, or went, to a provider. */
 export type OrchestrationV2AcceptedMessage = {
+  readonly messageId: MessageId;
+  readonly revisionId: CommandId | null;
   readonly text: string;
-} & typeof OrchestrationV2DeliveredMessageRevision.Type;
+};
+/**
+ * What a provider holds of an editable message, written before the adapter call. It always
+ * names the current revision: later edits reach the provider as notes or clear it. `sending`
+ * means unresolved, so a later edit carries the full text.
+ */
+export const OrchestrationV2MessageProviderDelivery = Schema.Struct({
+  /** Identifies one adapter call: the run attempt for a prompt, or the steer. */
+  key: Schema.String,
+  revisionId: Schema.NullOr(CommandId),
+  /** A prompt's attempt, whose provider turn shows whether the prompt was dropped. */
+  attemptId: Schema.optional(RunAttemptId),
+  sending: Schema.optional(Schema.Literal(true)),
+});
+export type OrchestrationV2MessageProviderDelivery =
+  typeof OrchestrationV2MessageProviderDelivery.Type;
+const OrchestrationV2MessageDeliveryUpdated = Schema.Struct({
+  messageId: MessageId,
+  delivery: Schema.NullOr(OrchestrationV2MessageProviderDelivery),
+});
 
 export const OrchestrationV2Run = Schema.Struct({
   id: RunId,
@@ -881,8 +891,6 @@ export const OrchestrationV2Run = Schema.Struct({
    * the turn started, and their updates must not put an unanswered run back.
    */
   output: Schema.optional(OrchestrationV2RunOutput),
-  /** A tracked prompt is null until the provider accepts it. Older runs lack this field. */
-  promptDelivery: Schema.optional(Schema.NullOr(OrchestrationV2RunPromptDelivery)),
 });
 export type OrchestrationV2Run = typeof OrchestrationV2Run.Type;
 
@@ -1577,9 +1585,8 @@ export const OrchestrationV2ConversationMessage = Schema.Struct({
       device: Schema.String,
     }),
   ),
-  providerDelivery: Schema.optional(
-    Schema.NullOr(Schema.Struct({ revisionId: Schema.NullOr(CommandId) })),
-  ),
+  /** Null until an adapter call is about to carry the message. Older messages lack it. */
+  providerDelivery: Schema.optional(Schema.NullOr(OrchestrationV2MessageProviderDelivery)),
   /**
    * Set on the word-diff note of an edit. Clients hide the note; the agent
    * still receives it as this message's text.
@@ -2314,8 +2321,8 @@ export const OrchestrationV2DomainEvent = Schema.Union([
   }),
   Schema.Struct({
     ...OrchestrationV2EventBase.fields,
-    type: Schema.Literal("message.delivery-accepted"),
-    payload: OrchestrationV2MessageDeliveryAccepted,
+    type: Schema.Literal("message.delivery-updated"),
+    payload: OrchestrationV2MessageDeliveryUpdated,
   }),
   Schema.Struct({
     ...OrchestrationV2EventBase.fields,
@@ -3286,8 +3293,8 @@ export const OrchestrationV2DomainEventJson = Schema.Union([
   }),
   Schema.Struct({
     ...OrchestrationV2JsonEventBaseFields,
-    type: Schema.Literal("message.delivery-accepted"),
-    payload: OrchestrationV2MessageDeliveryAccepted,
+    type: Schema.Literal("message.delivery-updated"),
+    payload: OrchestrationV2MessageDeliveryUpdated,
   }),
   Schema.Struct({
     ...OrchestrationV2JsonEventBaseFields,
@@ -3932,12 +3939,19 @@ export type OrchestrationV2Command = typeof OrchestrationV2Command.Type;
 
 // Excluded from dispatchCommand so only the server can send these.
 const OrchestrationV2InternalCommand = Schema.Union([
+  // Written around each adapter call that carries an editable message.
   Schema.Struct({
-    type: Schema.Literal("message.delivery.accept"),
+    type: Schema.Literal("message.delivery.record"),
     commandId: CommandId,
     threadId: ThreadId,
-    ...OrchestrationV2MessageDeliveryAccepted.fields,
+    messageId: MessageId,
+    revisionId: Schema.NullOr(CommandId),
+    /** The text the adapter call carries. */
     text: Schema.String,
+    key: Schema.String,
+    attemptId: Schema.optional(RunAttemptId),
+    /** sending: before the call. accepted: the call returned. refused: no part arrived. */
+    phase: Schema.Literals(["sending", "accepted", "refused"]),
   }),
   // The server issues this after checking the value against the run's declared schema.
   Schema.Struct({

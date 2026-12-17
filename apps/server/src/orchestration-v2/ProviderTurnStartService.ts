@@ -17,7 +17,6 @@ import {
   type OrchestrationV2TurnItem,
   isDeliveredProviderTurn,
   isEditableSentMessage,
-  type OrchestrationV2AcceptedMessage,
   parseGoalCommand,
   RunId,
   RunAttemptId,
@@ -74,6 +73,7 @@ import {
 } from "./ContextHandoffDelivery.ts";
 import { isProviderCommand, outputInstructions } from "./runOutput.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import type { MessageDeliveryGuard } from "./MessageDelivery.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import { unsentManualContinuationSource } from "@t3tools/shared/orchestrationV2ManualContinuation";
@@ -318,10 +318,8 @@ export interface ProviderTurnStartServiceV2Shape {
     readonly threadId: ThreadId;
     readonly runId: RunId;
     readonly willRetry?: boolean;
-    readonly onPromptAccepted?: (
-      attemptId: RunAttemptId,
-      message: OrchestrationV2AcceptedMessage,
-    ) => Effect.Effect<void>;
+    /** Records, around the adapter call, which revision of an editable prompt it carries. */
+    readonly deliveryGuard?: (attemptId: RunAttemptId) => MessageDeliveryGuard;
   }) => Effect.Effect<void, ProviderTurnStartError>;
   readonly failStartingRun: (input: {
     readonly threadId: ThreadId;
@@ -2157,9 +2155,6 @@ export const layer: Layer.Layer<
         ...run,
         status: "running",
         startedAt: run.startedAt ?? now,
-        ...(isEditableSentMessage(providerMessage)
-          ? { promptDelivery: run.promptDelivery ?? null }
-          : {}),
       };
       const runningAttempt: OrchestrationV2RunAttempt = {
         ...attempt,
@@ -2312,29 +2307,50 @@ export const layer: Layer.Layer<
       let inlineDeliveredHandoffs: ReadonlyArray<OrchestrationV2ContextHandoff> = [];
       let promptDroppedOnTerminal = false;
       const inlineDeliveryLock = yield* Semaphore.make(1);
-      const onPromptAccepted = input.onPromptAccepted;
-      const acceptPrompt = () =>
-        onPromptAccepted?.(attempt.id, {
-          messageId: providerMessage.id,
-          revisionId: providerMessage.editRevision?.id ?? null,
-          text: providerMessage.text,
-        }) ?? Effect.void;
       // A handoff can exit without starting a turn or use native resume. Only the actual
-      // prompt-bearing adapter calls can write a delivery receipt.
+      // prompt-bearing adapter calls record a delivery, and they record it before the call.
+      const deliveryGuard =
+        input.deliveryGuard !== undefined && isEditableSentMessage(providerMessage)
+          ? input.deliveryGuard(attempt.id)
+          : undefined;
+      const guardPrompt = (
+        turn: Parameters<typeof session.startTurn>[0],
+        send: ReturnType<typeof session.startTurn>,
+      ) =>
+        deliveryGuard === undefined
+          ? send
+          : deliveryGuard({
+              message: {
+                messageId: providerMessage.id,
+                revisionId: providerMessage.editRevision?.id ?? null,
+                text: providerMessage.text,
+              },
+              send,
+              refused: refusedBeforePrompt,
+              unrecorded: (cause) =>
+                new ProviderAdapter.ProviderAdapterTurnStartError({
+                  driver: session.driver,
+                  threadId: turn.threadId,
+                  providerThreadId: turn.providerThread.id,
+                  runId: turn.runId,
+                  cause,
+                  refusedBeforePrompt: true,
+                }),
+            });
       const promptSession =
-        onPromptAccepted !== undefined && isEditableSentMessage(providerMessage)
-          ? {
+        deliveryGuard === undefined
+          ? session
+          : {
               ...session,
               startTurn: (turn: Parameters<typeof session.startTurn>[0]) =>
-                session.startTurn(turn).pipe(Effect.tap(acceptPrompt)),
+                guardPrompt(turn, session.startTurn(turn)),
               ...(session.compactThread === undefined
                 ? {}
                 : {
                     compactThread: (turn: Parameters<typeof session.startTurn>[0]) =>
-                      session.compactThread!(turn).pipe(Effect.tap(acceptPrompt)),
+                      guardPrompt(turn, session.compactThread!(turn)),
                   }),
-            }
-          : session;
+            };
       const retryHandoffIds = new Set(retryHandoff.handoffs.map((handoff) => handoff.id));
       const startWithHandoffs = Effect.fn("ProviderTurnStartService.startWithHandoffs")(
         function* (turnInput: Parameters<typeof session.startTurn>[0], compact = false) {

@@ -339,7 +339,7 @@ export function projectDomainEventForWire(
 
 /** Delivery receipts drive server-side edit reconciliation and have no client-visible update. */
 export function isThreadEventForWire(stored: Pick<OrchestrationV2StoredEvent, "event">): boolean {
-  return stored.event.type !== "message.delivery-accepted";
+  return stored.event.type !== "message.delivery-updated";
 }
 
 // Keyed on the stored event PubSub hands every subscriber, so all of them share one projection

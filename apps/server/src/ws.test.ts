@@ -339,10 +339,10 @@ const resumeSkipsUnknownTypes = (scope: "thread" | "shell") =>
         ) VALUES (
           ${`replay:${version}`}, ${scope === "thread" ? "thread" : "project"},
           ${scope === "thread" ? threadId : projectId}, ${version},
-          ${kind === "unknown" ? "future.event" : kind === "receipt" ? "message.delivery-accepted" : scope === "thread" ? "provider-session.detached" : "project.meta-updated"},
+          ${kind === "unknown" ? "future.event" : kind === "receipt" ? "message.delivery-updated" : scope === "thread" ? "provider-session.detached" : "project.meta-updated"},
           ${now}, 'server', ${JSON.stringify(
             kind === "receipt"
-              ? { messageId: "message:revision-replay", revisionId: null }
+              ? { messageId: "message:revision-replay", delivery: null }
               : scope === "thread"
                 ? { providerSessionId: "session:replay", detachedAt: now }
                 : { projectId, updatedAt: now },

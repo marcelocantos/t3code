@@ -366,7 +366,7 @@ export function applyOrchestrationV2ProjectionEvent(
           run.id === event.payload.runId ? { ...run, output: event.payload.output } : run,
         ),
       };
-    case "message.delivery-accepted":
+    case "message.delivery-updated":
       return base;
     case "run-attempt.created":
     case "run-attempt.updated": {

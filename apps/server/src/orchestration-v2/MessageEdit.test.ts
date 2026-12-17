@@ -1,13 +1,16 @@
 import { assert, it } from "@effect/vitest";
 import {
   CommandId,
+  EventId,
   MessageId,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
   ProviderThreadId,
   ProviderTurnId,
+  RunAttemptId,
   ThreadId,
+  type OrchestrationV2Run,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -53,6 +56,7 @@ const blue = "please move the blue square to the left side now";
 const green = "please move the green square to the left side now";
 const redToBlue =
   "📐✏️ Web: «please move the red square to…» please move the [red→blue] square to the …";
+const redToBlueInFull = `📐✏️ Web: «please move the red square to…» → ${blue}`;
 const blueToGreen =
   "📐✏️ Web: «please move the blue square to…» please move the [blue→green] square to the …";
 
@@ -223,6 +227,7 @@ it.live.each([
         yield* Deferred.succeed(finishAcceptance, undefined);
       }
       yield* Fiber.join(start);
+      if (moment === "during acceptance") yield* worker.drain();
       if (moment === "during steering acceptance") {
         yield* orchestrator.dispatch({
           type: "message.dispatch",
@@ -237,12 +242,19 @@ it.live.each([
         });
         const steer = yield* worker.drain().pipe(Effect.forkScoped);
         yield* Deferred.await(steerEntered);
+        // Until the adapter answers, the agent may hold red or nothing, so the note is whole.
         yield* edit(blue, "first", steerId);
-        const before = yield* orchestrator.getThreadProjection(threadId);
-        assert.isFalse(before.messages.some((message) => message.correctsMessageId === steerId));
         yield* Deferred.succeed(finishAcceptance, undefined);
         yield* Fiber.join(steer);
-        assert.deepEqual(deliveries, ["keep the session open", red, redToBlue]);
+        yield* worker.drain();
+        assert.deepEqual(deliveries, ["keep the session open", red, redToBlueInFull]);
+        const steered = (yield* orchestrator.getThreadProjection(threadId)).messages.find(
+          (message) => message.id === steerId,
+        );
+        assert.deepEqual(steered?.providerDelivery, {
+          key: steered?.providerDelivery?.key ?? "",
+          revisionId: steered?.editRevision?.id ?? null,
+        });
         return;
       }
       if (moment === "after start" || moment === "two edits") {
@@ -256,19 +268,26 @@ it.live.each([
       const projection = yield* orchestrator.getThreadProjection(threadId);
       const edited = projection.messages.find((message) => message.id === messageId);
       assert.equal(edited?.originalText, red);
-      const prompt = projection.runs.find((run) => run.userMessageId === messageId)?.promptDelivery;
-      assert.equal(prompt?.revision.messageId, messageId);
+      const run = projection.runs.find((candidate) => candidate.userMessageId === messageId);
+      // The record always names the current revision, and the call has settled.
+      assert.deepEqual(edited?.providerDelivery, {
+        key: run?.activeAttemptId ?? "",
+        attemptId: run?.activeAttemptId ?? undefined,
+        revisionId: edited?.editRevision?.id ?? null,
+      });
       if (moment === "before the read" || moment === "during open") {
-        assert.equal(prompt?.revision.revisionId, edited?.editRevision?.id);
         assert.deepEqual(deliveries, [blue]);
         assert.isFalse(
           projection.messages.some((message) => message.correctsMessageId === messageId),
         );
       } else {
-        assert.isNull(prompt?.revision.revisionId);
         assert.deepEqual(
           deliveries,
-          moment === "two edits" ? [red, redToBlue, blueToGreen] : [red, redToBlue],
+          moment === "two edits"
+            ? [red, redToBlue, blueToGreen]
+            : moment === "during acceptance"
+              ? [red, redToBlueInFull]
+              : [red, redToBlue],
         );
       }
     }).pipe(
@@ -278,6 +297,278 @@ it.live.each([
           registry,
           { runEffectWorker: false },
         ),
+      ),
+    );
+  }),
+);
+
+// Delivery is a fact rebuilt from durable records. Each case loses the in-memory
+// acknowledgement a different way; a later edit must still reach the agent.
+
+it.live.each([
+  "a crash after acceptance and before the receipt",
+  "a failure while dispatching the receipt",
+  "a stop before the provider records the prompt",
+  "a receipt from an attempt that is no longer active",
+  "a steer whose receipt is lost",
+] as const)("keeps an edit after %s", (loss) =>
+  Effect.gen(function* () {
+    const delivered = yield* Deferred.make<void>();
+    const steerId = MessageId.make(`message:loss:${loss}:steer`);
+    const steering = loss === "a steer whose receipt is lost";
+    const deliveries: string[] = [];
+    let failReceipts = loss === "a failure while dispatching the receipt" || steering;
+    let staleAttempt = false;
+    const registry = ProviderAdapterRegistry.layerSingle({
+      ...adapter,
+      openSession: (input) =>
+        Effect.gen(function* () {
+          const queue = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+          const now = yield* DateTime.now;
+          return {
+            instanceId,
+            driver,
+            providerSessionId: input.providerSessionId,
+            providerSession: {
+              id: input.providerSessionId,
+              driver,
+              providerInstanceId: instanceId,
+              status: "ready",
+              cwd: input.runtimePolicy.cwd ?? "/fallback",
+              model: input.modelSelection.model,
+              capabilities: CodexProviderCapabilitiesV2,
+              createdAt: now,
+              updatedAt: now,
+              lastError: null,
+            },
+            events: Stream.fromQueue(queue),
+            ensureThread: ({ threadId }) =>
+              Effect.succeed({
+                id: ProviderThreadId.make(`provider-thread:${threadId}`),
+                driver,
+                providerInstanceId: instanceId,
+                providerSessionId: input.providerSessionId,
+                appThreadId: threadId,
+                ownerNodeId: null,
+                nativeThreadRef: { driver, nativeId: String(threadId), strength: "strong" },
+                nativeConversationHeadRef: null,
+                status: "idle",
+                firstRunOrdinal: null,
+                lastRunOrdinal: null,
+                handoffIds: [],
+                forkedFrom: null,
+                createdAt: now,
+                updatedAt: now,
+              }),
+            resumeThread: ({ providerThread }) => Effect.succeed(providerThread),
+            startTurn: (turn) =>
+              Effect.gen(function* () {
+                deliveries.push(turn.message.text);
+                const startedAt = yield* DateTime.now;
+                const providerTurnId = ProviderTurnId.make(`provider-turn:${turn.attemptId}`);
+                const dropped = loss === "a stop before the provider records the prompt";
+                yield* Queue.offer(queue, {
+                  type: "provider_turn.updated",
+                  driver,
+                  providerTurn: {
+                    id: providerTurnId,
+                    providerThreadId: turn.providerThread.id,
+                    nodeId: turn.rootNodeId,
+                    runAttemptId: turn.attemptId,
+                    nativeTurnRef: {
+                      driver,
+                      nativeId: String(turn.attemptId),
+                      strength: "strong",
+                    },
+                    ordinal: turn.providerTurnOrdinal,
+                    status: dropped ? "interrupted" : "running",
+                    startedAt,
+                    completedAt: dropped ? startedAt : null,
+                    ...(dropped ? { promptDropped: true as const } : {}),
+                  },
+                });
+                if (dropped) {
+                  // Codex acknowledged turn/start, then a stop landed before it recorded the prompt.
+                  yield* Queue.offer(queue, {
+                    type: "turn.terminal",
+                    driver,
+                    providerThreadId: turn.providerThread.id,
+                    providerTurnId,
+                    runOrdinal: turn.runOrdinal,
+                    status: "interrupted",
+                    failure: null,
+                    threadDisposition: "reusable",
+                    promptDropped: true,
+                  });
+                }
+                if (loss === "a receipt from an attempt that is no longer active") {
+                  staleAttempt = true;
+                }
+                if (loss === "a crash after acceptance and before the receipt") {
+                  yield* Deferred.succeed(delivered, undefined);
+                  // The process dies here: nothing after the provider's acceptance runs.
+                  return yield* Effect.never;
+                }
+              }),
+            steerTurn: (turn) =>
+              Effect.sync(() => {
+                deliveries.push(turn.message.text);
+              }),
+            interruptTurn: () => Effect.void,
+            respondToRuntimeRequest: () => Effect.void,
+            readThreadSnapshot: () => Effect.die("unused readThreadSnapshot"),
+            rollbackThread: () => Effect.die("unused rollbackThread"),
+            forkThread: () => Effect.die("unused forkThread"),
+          } satisfies ProviderAdapter.ProviderAdapterV2SessionRuntime;
+        }),
+    });
+    const slug = loss.replaceAll(" ", "-");
+    yield* Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const threadId = ThreadId.make(`thread:loss:${slug}`);
+      const messageId = MessageId.make(`message:loss:${slug}`);
+      const target = steering ? steerId : messageId;
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make(`command:loss:create:${slug}`),
+        threadId,
+        projectId: ProjectId.make("project:message-edit"),
+        title: "Edit",
+        modelSelection: { instanceId, model: "gpt-5" },
+        runtimeMode: "approval-required",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        ...authored,
+      });
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make(`command:loss:send:${slug}`),
+        threadId,
+        messageId,
+        text: steering ? "keep the session open" : red,
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+        ...authored,
+      });
+      const running = yield* eventSink
+        .stream({
+          threadId,
+          afterSequence: yield* eventSink.latestSequence({ threadId }),
+          eventType: "provider-turn.updated",
+        })
+        .pipe(
+          Stream.filter(
+            ({ event }) =>
+              event.type === "provider-turn.updated" &&
+              event.payload.status ===
+                (loss === "a stop before the provider records the prompt"
+                  ? "interrupted"
+                  : "running"),
+          ),
+          Stream.take(1),
+          Stream.runDrain,
+          Effect.forkScoped,
+        );
+      if (loss === "a crash after acceptance and before the receipt") {
+        const start = yield* worker.drain().pipe(Effect.forkScoped);
+        yield* Deferred.await(delivered);
+        yield* Fiber.interrupt(start);
+      } else {
+        yield* worker.drain();
+      }
+      staleAttempt = false;
+      yield* Fiber.join(running);
+      if (steering) {
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make(`command:loss:steer:${slug}`),
+          threadId,
+          messageId: steerId,
+          text: red,
+          attachments: [],
+          dispatchMode: { type: "start_immediately" },
+          deliveryIntent: "auto",
+          ...authored,
+        });
+        yield* worker.drain();
+      }
+      assert.deepEqual(deliveries, steering ? ["keep the session open", red] : [red]);
+      failReceipts = false;
+
+      yield* orchestrator.dispatch({
+        type: "message.edit",
+        commandId: CommandId.make(`command:loss:edit:${slug}`),
+        threadId,
+        messageId: target,
+        text: blue,
+        device: "Web",
+        ...authored,
+      });
+      const projection = yield* orchestrator.getThreadProjection(threadId);
+      const notes = projection.messages.filter((message) => message.correctsMessageId === target);
+      if (loss === "a stop before the provider records the prompt") {
+        // The agent never had the request, so a word diff of it would mean nothing.
+        assert.deepEqual(
+          notes.map((note) => note.text),
+          [],
+        );
+        assert.isNull(
+          projection.messages.find((message) => message.id === target)?.providerDelivery ?? null,
+        );
+        return;
+      }
+      assert.equal(notes.length, 1, "the edit must reach the agent");
+      if (loss === "a crash after acceptance and before the receipt") {
+        // Nothing records whether the agent had the first text, so the note carries all of it.
+        assert.equal(notes[0]?.text, redToBlueInFull);
+        return;
+      }
+      yield* worker.drain();
+      assert.deepEqual(
+        deliveries,
+        steering
+          ? ["keep the session open", red, redToBlueInFull]
+          : loss === "a receipt from an attempt that is no longer active"
+            ? [red, redToBlue]
+            : [red, redToBlueInFull],
+      );
+    }).pipe(
+      Effect.provide(
+        ProviderReplayHarness.layerWithRegistry({ name: `message-edit-loss-${slug}` }, registry, {
+          runEffectWorker: false,
+          wrapWorkerDispatch: (dispatch) => (command) =>
+            failReceipts &&
+            command.type.startsWith("message.delivery") &&
+            (command as { readonly phase?: string }).phase !== "sending"
+              ? Effect.fail(
+                  new Orchestrator.OrchestratorDispatchError({
+                    commandId: command.commandId,
+                    commandType: command.type,
+                    cause: "Simulated receipt failure",
+                  }),
+                )
+              : dispatch(command),
+          wrapProjectionStore: (store) => ({
+            ...store,
+            getThreadRecords: (threadId, fields, filter) =>
+              store.getThreadRecords(threadId, fields, filter).pipe(
+                Effect.map((records) =>
+                  staleAttempt && "runs" in records && "messages" in records
+                    ? {
+                        ...records,
+                        runs: (records.runs as ReadonlyArray<OrchestrationV2Run>).map((run) => ({
+                          ...run,
+                          activeAttemptId: RunAttemptId.make("attempt:superseded"),
+                        })),
+                      }
+                    : records,
+                ),
+              ),
+          }),
+        }),
       ),
     );
   }),
@@ -335,6 +626,71 @@ it.layer(layerTest)("message.edit", (it) => {
           (message) => message.correctsMessageId === undefined && message.role === "user",
         ).length,
         1,
+      );
+    }),
+  );
+
+  it.effect("keeps the delivery record when a message update carries a stale copy", () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const threadId = ThreadId.make("thread:stale-delivery");
+      const messageId = MessageId.make("message:stale-delivery");
+      const attemptId = RunAttemptId.make("attempt:stale-delivery");
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("create:stale-delivery"),
+        threadId,
+        projectId: ProjectId.make("project:message-edit"),
+        title: "Stale",
+        modelSelection: { instanceId, model: "gpt-5" },
+        runtimeMode: "approval-required",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        ...authored,
+      });
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("send:stale-delivery"),
+        threadId,
+        messageId,
+        text: red,
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+        ...authored,
+      });
+      const read = projections
+        .getThreadRecords(threadId, ["messages"], { messageIds: [messageId] })
+        .pipe(Effect.map(({ messages }) => messages.find((message) => message.id === messageId)));
+      const sent = yield* read;
+      assert.notOk(sent?.providerDelivery);
+      yield* orchestrator.dispatch({
+        type: "message.delivery.record",
+        commandId: CommandId.make("record:stale-delivery"),
+        threadId,
+        messageId,
+        revisionId: null,
+        text: red,
+        key: attemptId,
+        attemptId,
+        phase: "sending",
+      });
+      const recorded = { key: attemptId, revisionId: null, attemptId, sending: true as const };
+      assert.deepEqual((yield* read)?.providerDelivery, recorded);
+      yield* projections.apply({
+        id: EventId.make("event:stale-delivery"),
+        type: "message.updated",
+        threadId,
+        occurredAt: yield* DateTime.now,
+        payload: { ...sent!, providerDelivery: null },
+      });
+      assert.deepEqual((yield* read)?.providerDelivery, recorded);
+      assert.deepEqual(
+        (yield* orchestrator.getThreadProjection(threadId)).messages.find(
+          (message) => message.id === messageId,
+        )?.providerDelivery,
+        recorded,
       );
     }),
   );
