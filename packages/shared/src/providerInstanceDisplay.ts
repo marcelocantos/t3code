@@ -191,18 +191,24 @@ export function shouldShowInstanceBadge(
  * The corner badge the UI draws for this instance among its siblings, or undefined when it draws
  * none. Callers without registry settings cannot tell ACP agents apart and pass no agent id.
  */
+type ProviderBadgeSnapshot = Pick<
+  ServerProvider,
+  "instanceId" | "driver" | "displayName" | "accentColor" | "enabled"
+>;
+
 export function providerInstanceBadge(
-  snapshot: Pick<
-    ServerProvider,
-    "instanceId" | "driver" | "displayName" | "accentColor" | "enabled"
-  >,
-  siblings: Iterable<Pick<ServerProvider, "driver" | "enabled">>,
+  snapshot: ProviderBadgeSnapshot,
+  siblings: Iterable<ProviderBadgeSnapshot>,
 ): string | undefined {
-  const shown = shouldShowInstanceBadge(
-    { driverKind: snapshot.driver, accentColor: snapshot.accentColor, enabled: snapshot.enabled },
-    Array.from(siblings, (sibling) => ({ driverKind: sibling.driver, enabled: sibling.enabled })),
-  );
-  if (!shown) return undefined;
-  const initials = providerInstanceInitials(resolveProviderInstanceDisplayName(snapshot));
-  return initials.length > 0 ? initials : undefined;
+  const toEntry = (provider: ProviderBadgeSnapshot) => ({
+    instanceId: provider.instanceId,
+    displayName: resolveProviderInstanceDisplayName(provider),
+    driverKind: provider.driver,
+    accentColor: provider.accentColor,
+    enabled: provider.enabled,
+  });
+  const entry = toEntry(snapshot);
+  const entries = Array.from(siblings, toEntry);
+  if (!shouldShowInstanceBadge(entry, entries)) return undefined;
+  return resolveProviderInstanceInitials(entry, entries) || undefined;
 }

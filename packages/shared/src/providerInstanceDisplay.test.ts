@@ -110,6 +110,14 @@ describe("providerInstanceBadge", () => {
     expect(providerInstanceBadge(personal, [personal, canticode])).toBe("CL");
   });
 
+  it("uses the picker’s distinct initials when two accounts share a logo and initial pair", () => {
+    const owen = { ...personal, displayName: "Job Harness · Owen" };
+    const angel = { ...canticode, displayName: "Job Harness · Angel" };
+    const siblings = [owen, angel];
+    expect(providerInstanceBadge(owen, siblings)).toBe("OW");
+    expect(providerInstanceBadge(angel, siblings)).toBe("AN");
+  });
+
   it("draws no badge for a lone instance without an accent", () => {
     expect(providerInstanceBadge(personal, [personal])).toBeUndefined();
     expect(providerInstanceBadge({ ...personal, accentColor: "#123456" }, [personal])).toBe("CL");

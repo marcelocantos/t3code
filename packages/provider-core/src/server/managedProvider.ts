@@ -126,9 +126,6 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
   readonly awaitEnrichmentOnRefresh?: boolean;
   readonly refreshInterval?: Duration.Input;
   readonly refreshOnInterval?: boolean | ((snapshot: ServerProvider) => boolean);
-  // A ready provider can skip the full check and still re-read usage. The probe is
-  // checkUsageLimits, which must not start the provider CLI.
-  readonly refreshUsageOnInterval?: boolean;
   readonly checkProviderOnSettingsChange?: (previous: Settings, next: Settings) => boolean;
   /** A published check this accepts is retried after 30 seconds instead of the full interval. */
   readonly retryCheckSoon?: (snapshot: ServerProvider) => boolean;
@@ -627,14 +624,12 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
     );
   });
 
-  const needsUsageRefresh = (snapshot: ServerProvider) =>
-    (input.recoverUsageOnInterval === true || input.refreshUsageOnInterval === true) &&
-    input.checkUsageLimits !== undefined &&
+  const needsUsageRecovery = (snapshot: ServerProvider) =>
+    input.recoverUsageOnInterval === true &&
     snapshot.installed &&
     snapshot.status === "ready" &&
     snapshot.auth.status === "authenticated" &&
-    (snapshot.usageLimits?.unavailable?.reason === "probeFailed" ||
-      input.refreshUsageOnInterval === true);
+    snapshot.usageLimits?.unavailable?.reason === "probeFailed";
 
   const needsProviderRefresh = (snapshot: ServerProvider) =>
     input.refreshOnInterval !== false &&
@@ -645,7 +640,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
   ) {
     const { snapshot } = yield* Ref.get(snapshotStateRef);
     if (!snapshot.enabled) return;
-    if (!needsUsageRefresh(snapshot) || !input.checkUsageLimits) {
+    if (!needsUsageRecovery(snapshot) || !input.checkUsageLimits) {
       if (needsProviderRefresh(snapshot)) {
         yield* applySnapshotBase(yield* input.getSettings, { forceRefresh: true, deferFailure });
       }
@@ -660,7 +655,7 @@ export const makeManagedServerProvider = Effect.fn("makeManagedServerProvider")(
     // republish a snapshot that differs in checkedAt.
     if (
       !state.snapshot.enabled ||
-      (!needsUsageRefresh(state.snapshot) && !needsProviderRefresh(state.snapshot))
+      (!needsUsageRecovery(state.snapshot) && !needsProviderRefresh(state.snapshot))
     ) {
       return false;
     }
