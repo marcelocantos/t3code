@@ -1,4 +1,4 @@
-import { CommandId, type OrchestrationV2InternalCommand, type RunId } from "@t3tools/contracts";
+import { CommandId, type RunAttemptId, type RunId, type ThreadId } from "@t3tools/contracts";
 import { causeErrorTag, errorTag } from "@t3tools/shared/observability";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
@@ -26,6 +26,7 @@ import * as ResourceCleanupService from "./ResourceCleanupService.ts";
 import { DelegateLaunches, type LaunchSlot } from "./DelegateLaunches.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as ProjectionMaintenance from "./ProjectionMaintenance.ts";
+import * as MessageDelivery from "./MessageDelivery.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as CheckpointRollbackService from "./CheckpointRollbackService.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
@@ -125,25 +126,13 @@ export const layerExecutor: Layer.Layer<
     const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
     const projectionMaintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
     const settings = yield* ServerSettings.ServerSettingsService;
-    const recordMessageDelivery = (
-      command: Extract<
-        OrchestrationV2InternalCommand,
-        { readonly type: "message.delivery.accept" }
-      >,
-    ) =>
-      threads.dispatch(command).pipe(
-        Effect.retry({ times: 2 }),
-        Effect.asVoid,
-        // The adapter has accepted the prompt. Retrying the provider effect would send it again.
-        Effect.catch((cause) =>
-          Effect.logError("Could not record the accepted provider message", {
-            threadId: command.threadId,
-            messageId: command.messageId,
-            cause,
-          }),
-        ),
-        Effect.uninterruptible,
-      );
+    const deliveryGuard = (threadId: ThreadId, key: string, attemptId?: RunAttemptId) =>
+      MessageDelivery.makeMessageDeliveryGuard({
+        dispatch: threads.dispatch,
+        threadId,
+        key,
+        ...(attemptId === undefined ? {} : { attemptId }),
+      });
     const startRun = (
       effect: EffectOutbox.OrchestrationEffectV2,
       runId: RunId,
@@ -156,14 +145,7 @@ export const layerExecutor: Layer.Layer<
           runId,
           willRetry,
           launchSlot,
-          onPromptAccepted: (attemptId, message) =>
-            recordMessageDelivery({
-              type: "message.delivery.accept",
-              commandId: CommandId.make(`command:prompt-accepted:${attemptId}`),
-              threadId: effect.threadId,
-              ...message,
-              prompt: { runId, attemptId },
-            }),
+          deliveryGuard: (attemptId) => deliveryGuard(effect.threadId, attemptId, attemptId),
         })
         .pipe(
           Effect.catchCauseIf(
@@ -413,19 +395,12 @@ export const layerExecutor: Layer.Layer<
                 ...(effect.request.modelSelection === undefined
                   ? {}
                   : { modelSelection: effect.request.modelSelection }),
+                deliveryGuard: deliveryGuard(effect.threadId, `steer:${effect.id}`),
               })
               .pipe(
-                Effect.tap((accepted) =>
+                Effect.tap(() =>
                   Effect.gen(function* () {
                     if (effect.request.type !== "provider-turn.steer") return;
-                    if (accepted !== undefined) {
-                      yield* recordMessageDelivery({
-                        type: "message.delivery.accept",
-                        commandId: CommandId.make(`command:steer-accepted:${effect.id}`),
-                        threadId: effect.threadId,
-                        ...accepted,
-                      });
-                    }
                     const messageId = effect.request.messageId;
                     const projection = yield* threads.getThreadRecords(
                       effect.threadId,
@@ -527,7 +502,6 @@ export const layerExecutor: Layer.Layer<
                       cause,
                     }),
                 ),
-                Effect.asVoid,
               );
           case "provider-turn.restart":
             return providerTurnControl

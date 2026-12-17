@@ -10,7 +10,6 @@ import {
   ProviderTurnId,
   RunAttemptId,
   ThreadId,
-  type OrchestrationV2AcceptedMessage,
   withMessageSenderNote,
 } from "@t3tools/contracts";
 import type * as DateTime from "effect/DateTime";
@@ -25,6 +24,7 @@ import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter"
 import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
 import * as EventSink from "./EventSink.ts";
 import { withMessageReferences } from "./NotificationMailbox.ts";
+import type { MessageDeliveryGuard } from "./MessageDelivery.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 
@@ -68,7 +68,9 @@ export interface ProviderTurnControlServiceV2Shape {
     readonly providerTurnId: ProviderTurnId;
     readonly messageId: MessageId;
     readonly modelSelection?: ModelSelection;
-  }) => Effect.Effect<void | OrchestrationV2AcceptedMessage, ProviderTurnControlError>;
+    /** Records, around the adapter call, which revision of an editable message it carries. */
+    readonly deliveryGuard?: MessageDeliveryGuard;
+  }) => Effect.Effect<void, ProviderTurnControlError>;
   /** Best effort: a turn that ended or moved sessions picks the selection up when it next starts. */
   readonly applyModelSelection: (input: {
     readonly threadId: ThreadId;
@@ -438,74 +440,85 @@ export const layer: Layer.Layer<
             mcpAppModelContext,
             input.threadId,
           );
-          yield* loaded.session.value
-            .steerTurn({
-              threadId: input.threadId,
-              runId: run.id,
-              providerThread: loaded.providerThread,
-              providerTurnId: loaded.providerTurn.id,
-              ...(input.modelSelection === undefined
+          const session = loaded.session.value;
+          const steerTurn = session.steerTurn({
+            threadId: input.threadId,
+            runId: run.id,
+            providerThread: loaded.providerThread,
+            providerTurnId: loaded.providerTurn.id,
+            ...(input.modelSelection === undefined ? {} : { modelSelection: input.modelSelection }),
+            ...(appContext.length === 0 ? {} : { appContext }),
+            message: {
+              messageId: message.id,
+              text: withMessageSenderNote(
+                message,
+                projectComposerContextForProvider({
+                  text: message.text,
+                  records: message.context?.records ?? [],
+                }),
+              ),
+              attachments: message.attachments,
+              createdBy: message.createdBy,
+              creationSource: message.creationSource,
+              ...(message.scheduledTaskId === undefined
                 ? {}
-                : { modelSelection: input.modelSelection }),
-              ...(appContext.length === 0 ? {} : { appContext }),
-              message: {
-                messageId: message.id,
-                text: withMessageSenderNote(
-                  message,
-                  projectComposerContextForProvider({
+                : { scheduledTaskId: message.scheduledTaskId }),
+              ...(message.senderThreadId === undefined
+                ? {}
+                : { senderThreadId: message.senderThreadId }),
+            },
+          });
+          const guard = isEditableSentMessage(message) ? input.deliveryGuard : undefined;
+          yield* (
+            guard === undefined
+              ? steerTurn
+              : guard({
+                  message: {
+                    messageId: message.id,
+                    revisionId: message.editRevision?.id ?? null,
                     text: message.text,
-                    records: message.context?.records ?? [],
-                  }),
-                ),
-                attachments: message.attachments,
-                createdBy: message.createdBy,
-                creationSource: message.creationSource,
-                ...(message.scheduledTaskId === undefined
-                  ? {}
-                  : { scheduledTaskId: message.scheduledTaskId }),
-                ...(message.senderThreadId === undefined
-                  ? {}
-                  : { senderThreadId: message.senderThreadId }),
-              },
-            })
-            .pipe(
-              Effect.catchTags({
-                ProviderAdapterSteerDeclinedError: (cause) =>
-                  Effect.fail(
-                    new ProviderTurnControlError({
-                      threadId: input.threadId,
-                      operation: "steer",
-                      providerTurnId: input.providerTurnId,
-                      steerDeclined: true,
+                  },
+                  send: steerTurn,
+                  // These say the provider turn took no part of the message.
+                  refused: (error) =>
+                    error._tag === "ProviderAdapterSteerDeclinedError" ||
+                    error._tag === "ProviderAdapterSteerRunUnsupportedError",
+                  unrecorded: (cause) =>
+                    new ProviderAdapter.ProviderAdapterSteerRunError({
+                      driver: session.driver,
+                      providerThreadId: loaded.providerThread.id,
+                      providerTurnId: loaded.providerTurn.id,
                       cause,
                     }),
-                  ),
-              }),
-              Effect.catch((cause) =>
-                Effect.gen(function* () {
-                  if (isProviderTurnControlError(cause)) return yield* cause;
-                  const current = yield* projections.getProviderControlContext(
-                    input.threadId,
-                    input,
-                  );
-                  const status = current.providerTurn?.status;
-                  return yield* new ProviderTurnControlError({
+                })
+          ).pipe(
+            Effect.catchTags({
+              ProviderAdapterSteerDeclinedError: (cause) =>
+                Effect.fail(
+                  new ProviderTurnControlError({
                     threadId: input.threadId,
                     operation: "steer",
                     providerTurnId: input.providerTurnId,
-                    turnCompleted: status === "completed",
+                    steerDeclined: true,
                     cause,
-                  });
-                }),
-              ),
-            );
-          if (isEditableSentMessage(message)) {
-            return {
-              messageId: message.id,
-              revisionId: message.editRevision?.id ?? null,
-              text: message.text,
-            };
-          }
+                  }),
+                ),
+            }),
+            Effect.catch((cause) =>
+              Effect.gen(function* () {
+                if (isProviderTurnControlError(cause)) return yield* cause;
+                const current = yield* projections.getProviderControlContext(input.threadId, input);
+                const status = current.providerTurn?.status;
+                return yield* new ProviderTurnControlError({
+                  threadId: input.threadId,
+                  operation: "steer",
+                  providerTurnId: input.providerTurnId,
+                  turnCompleted: status === "completed",
+                  cause,
+                });
+              }),
+            ),
+          );
         },
         (effect, input) =>
           effect.pipe(

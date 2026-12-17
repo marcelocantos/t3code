@@ -1363,7 +1363,6 @@ function preserveRunRecordedFields(
       : {}),
     // Only a submission sets the output; a lifecycle write carries it as it was when read.
     ...(current.output !== undefined ? { output: current.output } : {}),
-    ...(current.promptDelivery !== undefined ? { promptDelivery: current.promptDelivery } : {}),
   };
 }
 
@@ -1502,25 +1501,15 @@ export function applyToProjection(
           run.id === event.payload.runId ? { ...run, output: event.payload.output } : run,
         ),
       };
-    case "message.delivery-accepted": {
-      const { prompt, ...revision } = event.payload;
+    case "message.delivery-updated":
       return {
         ...base,
         messages: base.messages.map((message) =>
-          message.id === revision.messageId
-            ? { ...message, providerDelivery: { revisionId: revision.revisionId } }
+          message.id === event.payload.messageId
+            ? { ...message, providerDelivery: event.payload.delivery }
             : message,
         ),
-        runs:
-          prompt === undefined
-            ? base.runs
-            : base.runs.map((run) =>
-                run.id === prompt.runId
-                  ? { ...run, promptDelivery: { attemptId: prompt.attemptId, revision } }
-                  : run,
-              ),
       };
-    }
     case "run-attempt.created":
     case "run-attempt.updated":
       return withLocalVisibleTurnItems({
@@ -1590,11 +1579,19 @@ export function applyToProjection(
         ...base,
         runtimeRequests: upsertById(base.runtimeRequests, event.payload),
       };
-    case "message.updated":
+    case "message.updated": {
+      // Only a delivery event changes the delivery record; an update may carry a stale copy.
+      const delivery = base.messages.find(
+        (message) => message.id === event.payload.id,
+      )?.providerDelivery;
       return {
         ...base,
-        messages: upsertById(base.messages, event.payload),
+        messages: upsertById(
+          base.messages,
+          delivery === undefined ? event.payload : { ...event.payload, providerDelivery: delivery },
+        ),
       };
+    }
     case "turn-item.updated":
       return withLocalVisibleTurnItems({
         ...base,
@@ -1784,8 +1781,8 @@ const encodeRestartCancelledBackgroundWork = Schema.encodeEffect(
 const encodeRunOutput = Schema.encodeEffect(
   Schema.fromJsonString(OrchestrationV2RunJsonSchema.fields.output),
 );
-const encodeRunPromptDelivery = Schema.encodeEffect(
-  Schema.fromJsonString(OrchestrationV2RunJsonSchema.fields.promptDelivery),
+const encodeMessageProviderDelivery = Schema.encodeEffect(
+  Schema.fromJsonString(OrchestrationV2ConversationMessageJsonSchema.fields.providerDelivery),
 );
 const encodeRunAttemptPayload = Schema.encodeEffect(
   Schema.fromJsonString(OrchestrationV2RunAttemptJsonSchema),
@@ -3265,40 +3262,25 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 requested_at = excluded.requested_at,
                 completed_at = excluded.completed_at,
                 payload_json = ${keepIndependentRunField(
-                  keepIndependentRunField(
+                  keepRecordedRunField(
                     keepRecordedRunField(
-                      keepRecordedRunField(
-                        keepRecordedRunField(sql`excluded.payload_json`, "$.delegatedCompletion"),
-                        "$.restartCancelledBackgroundWork",
-                      ),
-                      "$.explicitQueue",
+                      keepRecordedRunField(sql`excluded.payload_json`, "$.delegatedCompletion"),
+                      "$.restartCancelledBackgroundWork",
                     ),
-                    "$.output",
+                    "$.explicitQueue",
                   ),
-                  "$.promptDelivery",
+                  "$.output",
                 )}
             `);
               break;
             }
-            case "message.delivery-accepted": {
-              const { prompt, ...revision } = event.payload;
+            case "message.delivery-updated": {
+              const deliveryJson = yield* encodeMessageProviderDelivery(event.payload.delivery);
               yield* sql`
                 UPDATE orchestration_v2_projection_messages
-                SET payload_json = json_set(payload_json, '$.providerDelivery',
-                  json_object('revisionId', ${revision.revisionId}))
-                WHERE message_id = ${revision.messageId} AND thread_id = ${event.threadId}
+                SET payload_json = json_set(payload_json, '$.providerDelivery', json(${deliveryJson}))
+                WHERE message_id = ${event.payload.messageId} AND thread_id = ${event.threadId}
               `;
-              if (prompt !== undefined) {
-                const deliveryJson = yield* encodeRunPromptDelivery({
-                  attemptId: prompt.attemptId,
-                  revision,
-                });
-                yield* sql`
-                  UPDATE orchestration_v2_projection_runs
-                  SET payload_json = json_set(payload_json, '$.promptDelivery', json(${deliveryJson}))
-                  WHERE run_id = ${prompt.runId} AND thread_id = ${event.threadId}
-                `;
-              }
               break;
             }
             case "run.background-work-cancelled": {
@@ -3796,7 +3778,16 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 streaming = excluded.streaming,
                 created_at = excluded.created_at,
                 updated_at = excluded.updated_at,
-                payload_json = excluded.payload_json,
+                -- Only a delivery event changes the delivery record; an update may carry a stale copy.
+                payload_json = CASE
+                  WHEN json_type(orchestration_v2_projection_messages.payload_json, '$.providerDelivery') IS NOT NULL
+                  THEN json_set(
+                    excluded.payload_json,
+                    '$.providerDelivery',
+                    orchestration_v2_projection_messages.payload_json -> '$.providerDelivery'
+                  )
+                  ELSE excluded.payload_json
+                END,
                 search_text = excluded.search_text,
                 cjk_bigrams = excluded.cjk_bigrams
             `;

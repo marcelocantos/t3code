@@ -37,10 +37,13 @@ export function editNote(
   text: string,
   position: string,
   others: ReadonlyArray<ReadonlyArray<string>>,
+  /** The agent may not hold the earlier text, so a diff could not be applied. */
+  full = false,
 ): string {
   const oldWords = fields(was);
   const newWords = fields(text);
   const head = `${EDIT_MARKER}${device}: «${quote(oldWords, position, others)} `;
+  if (full) return `${head}→ ${text}`;
   const diff = wordDiff(oldWords, newWords);
   if (diff !== null && diff.length < text.length) return head + diff;
   return `${head}→ ${text}`;

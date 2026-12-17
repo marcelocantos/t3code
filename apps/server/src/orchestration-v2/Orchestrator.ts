@@ -42,6 +42,7 @@ import {
   type ModelSelection,
   OrchestrationV2Command,
   type OrchestrationV2InternalCommand,
+  type OrchestrationV2MessageProviderDelivery,
   type OrchestrationV2LimitRecoveryUpdate,
   type OrchestrationV2Notification,
   type OrchestrationV2ServerCommand,
@@ -818,7 +819,7 @@ function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
     case "queued-run.cancel":
     case "queued-run.edit":
     case "message.edit":
-    case "message.delivery.accept":
+    case "message.delivery.record":
     case "runtime-request.respond":
     case "runtime-request.delivery.fail":
     case "thread.user-input.dismiss":
@@ -14564,16 +14565,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         },
       });
     }
-    if (message.providerDelivery === null) return;
-    if (message.providerDelivery === undefined) {
-      // Older builds did not record revisions. A native turn that actually started is
-      // evidence of a legacy delivery; the run's "starting" or "running" flag is not.
-      if (
-        run?.startedAt == null ||
-        run.providerThreadId === null ||
-        run.promptDelivery !== undefined
-      )
-        return;
+    const delivery = message.providerDelivery;
+    if (delivery == null) {
+      // No adapter call is recorded: older builds kept no record, and a refused or dropped
+      // prompt clears it. Only a native turn that actually started shows the agent has the
+      // text; the run's "starting" or "running" flag does not. Otherwise the start path
+      // reads the new text when it sends.
+      if (run?.startedAt == null || run.providerThreadId === null) return;
       const { attempts, providerTurns } = yield* loadProjectionForCommand(
         command,
         ["attempts", "providerTurns"],
@@ -14590,7 +14588,32 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         )
       )
         return;
+      yield* dispatchEditNote(
+        command.commandId,
+        edited,
+        current,
+        projection.messages,
+        events,
+        effects,
+      );
+      return;
     }
+    if (delivery.attemptId !== undefined) {
+      // A provider can accept a turn and then drop its prompt, as Codex does when a stop
+      // lands before it records the message. The provider turn is the durable evidence.
+      const { providerTurns } = yield* loadProjectionForCommand(command, ["providerTurns"], {
+        providerTurnAttemptIds: [delivery.attemptId],
+      });
+      if (
+        providerTurns.some(
+          (turn) => turn.runAttemptId === delivery.attemptId && !isDeliveredProviderTurn(turn),
+        )
+      ) {
+        yield* emitDeliveryUpdate(events, command, edited, null, now);
+        return;
+      }
+    }
+    // While the adapter call is unresolved the agent may hold the earlier text or none of it.
     yield* dispatchEditNote(
       command.commandId,
       edited,
@@ -14598,8 +14621,35 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       projection.messages,
       events,
       effects,
+      delivery.sending === true,
+    );
+    yield* emitDeliveryUpdate(
+      events,
+      command,
+      edited,
+      { ...delivery, revisionId: edited.editRevision.id },
+      now,
     );
   });
+
+  const emitDeliveryUpdate = (
+    events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
+    command: OrchestrationV2ServerCommand,
+    message: OrchestrationV2ConversationMessage,
+    delivery: OrchestrationV2MessageProviderDelivery | null,
+    now: DateTime.Utc,
+  ) =>
+    emit(
+      events,
+      command,
+    )({
+      type: "message.delivery-updated",
+      threadId: message.threadId,
+      ...(message.runId === null ? {} : { runId: message.runId }),
+      ...(message.nodeId === null ? {} : { nodeId: message.nodeId }),
+      occurredAt: now,
+      payload: { messageId: message.id, delivery },
+    });
 
   const dispatchEditNote = Effect.fn("Orchestrator.dispatchEditNote")(function* (
     commandId: CommandId,
@@ -14608,6 +14658,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     messages: ReadonlyArray<OrchestrationV2ConversationMessage>,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
     effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
+    full = false,
   ) {
     const revision = message.editRevision;
     if (revision === undefined || was === message.text) return;
@@ -14644,7 +14695,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         creationSource: revision.creationSource,
         threadId: message.threadId,
         messageId: noteId,
-        text: editNote(revision.device, was, message.text, position, others),
+        text: editNote(revision.device, was, message.text, position, others, full),
         attachments: [],
         correctsMessageId: message.id,
         deliveryIntent: "auto",
@@ -14655,49 +14706,69 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     );
   });
 
-  const acceptMessageDelivery = Effect.fn("Orchestrator.acceptMessageDelivery")(function* (
-    command: Extract<OrchestrationV2InternalCommand, { readonly type: "message.delivery.accept" }>,
+  /**
+   * The delivery record is written before each adapter call and settled after it, so it
+   * never claims less than the provider holds. A record lost to a crash stays `sending`,
+   * and the next edit sends the full text instead of trusting either outcome.
+   */
+  const recordMessageDelivery = Effect.fn("Orchestrator.recordMessageDelivery")(function* (
+    command: Extract<OrchestrationV2InternalCommand, { readonly type: "message.delivery.record" }>,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
     effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
   ) {
-    const { messages, runs } = yield* loadProjectionForCommand(command, ["messages", "runs"], {
+    const { messages } = yield* loadProjectionForCommand(command, ["messages"], {
       messageIds: [command.messageId],
-      runIds: command.prompt === undefined ? [] : [command.prompt.runId],
     });
     const message = messages.find((candidate) => candidate.id === command.messageId);
     if (message === undefined || !isEditableSentMessage(message)) return;
-    const run = runs.find((candidate) => candidate.id === command.prompt?.runId);
-    if (command.prompt !== undefined && run?.activeAttemptId !== command.prompt.attemptId) return;
+    const recorded = message.providerDelivery ?? null;
     const now = yield* DateTime.now;
-    const emitEvent = emit(events, command);
-    yield* emitEvent({
-      type: "message.delivery-accepted",
-      threadId: command.threadId,
-      ...(command.prompt !== undefined
-        ? { runId: command.prompt.runId }
-        : message.runId === null
-          ? {}
-          : { runId: message.runId }),
-      ...(message.nodeId === null ? {} : { nodeId: message.nodeId }),
-      occurredAt: now,
-      payload: {
-        messageId: command.messageId,
-        revisionId: command.revisionId,
-        ...(command.prompt === undefined ? {} : { prompt: command.prompt }),
-      },
-    });
-    if (message.editRevision?.id !== command.revisionId && message.text !== command.text) {
-      const thread = yield* loadProjectionForCommand(command, ["messages"], {
-        messageRoles: ["user"],
-      });
-      yield* dispatchEditNote(
-        command.commandId,
-        message,
-        command.text,
-        thread.messages,
-        events,
-        effects,
-      );
+    const current = message.editRevision?.id ?? null;
+    const settle = (delivery: OrchestrationV2MessageProviderDelivery | null) =>
+      emitDeliveryUpdate(events, command, message, delivery, now);
+    // An edit landed after the call read its text: the call carries the older revision.
+    const reconcile = (full: boolean) =>
+      current === command.revisionId || message.text === command.text
+        ? Effect.void
+        : loadProjectionForCommand(command, ["messages"], { messageRoles: ["user"] }).pipe(
+            Effect.flatMap((thread) =>
+              dispatchEditNote(
+                command.commandId,
+                message,
+                command.text,
+                thread.messages,
+                events,
+                effects,
+                full,
+              ),
+            ),
+          );
+    const record = {
+      key: command.key,
+      revisionId: current,
+      ...(command.attemptId === undefined ? {} : { attemptId: command.attemptId }),
+    };
+    switch (command.phase) {
+      case "sending":
+        yield* reconcile(true);
+        yield* settle({ ...record, sending: true });
+        return;
+      case "accepted":
+        if (recorded?.key === command.key) {
+          if (recorded.sending === true) {
+            const { sending: _, ...accepted } = recorded;
+            yield* settle(accepted);
+          }
+          return;
+        }
+        // This call's record was replaced, by another attempt or a lost write, but the
+        // provider still has its text. Whatever is recorded, it is now at least this.
+        yield* reconcile(false);
+        yield* settle(record);
+        return;
+      case "refused":
+        if (recorded?.key === command.key) yield* settle(null);
+        return;
     }
   });
 
@@ -19140,8 +19211,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       case "message.edit":
         yield* dispatchMessageEdit(command, events, effects);
         break;
-      case "message.delivery.accept":
-        yield* acceptMessageDelivery(command, events, effects);
+      case "message.delivery.record":
+        yield* recordMessageDelivery(command, events, effects);
         break;
       case "run.output.submit":
         yield* dispatchRunOutputSubmit(command, events);
