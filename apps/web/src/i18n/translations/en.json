@@ -13094,5 +13094,12 @@
   "27d76249d09eb69f": "Review guide ready",
   "faa3bb26abb39c93": "Review guide failed",
   "b7df38b7d8792d78": "Open guide",
-  "9e91e9a77b664e4e": "Could not start a review guide"
+  "9e91e9a77b664e4e": "Could not start a review guide",
+  "a9892e3543e2b6a7": "amended",
+  "81dbc873467d4809": "edited",
+  "5815983cfaf1d4dd": "Hide what changed",
+  "1bf0e5d4aacec0af": "Show what changed",
+  "67f93e6bc854972b": "Edited message",
+  "6cbefeda5c2cefc6": "Could not save this edit.",
+  "8b4eabdfc58b5fa0": "Edit"
 }

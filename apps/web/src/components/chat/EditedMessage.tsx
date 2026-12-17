@@ -5,25 +5,31 @@ import { useState, type FormEvent, type ReactNode } from "react";
 import { Button } from "../ui/button";
 import { cn } from "~/lib/utils";
 
-/** Latest text, with the diff behind a marker. Whether the diff is open is kept only in this control. */
-export function EditedMessageBody(props: {
+interface EditedMessageBodyProps {
   readonly text: string;
   readonly originalText?: string;
   readonly marker: "edited" | "amended";
   readonly children: ReactNode;
-}) {
+}
+
+/** Latest text, with the diff behind a marker. */
+export function EditedMessageBody(props: EditedMessageBodyProps) {
+  if (props.originalText === undefined || props.originalText === props.text) return props.children;
+  return <MessageRevision {...props} originalText={props.originalText} />;
+}
+
+function MessageRevision(props: EditedMessageBodyProps & { readonly originalText: string }) {
   const gt = useGT();
   const [diffOpen, setDiffOpen] = useState(false);
-  const view = messageEditView({
+  const { spans } = messageEditView({
     text: props.text,
-    ...(props.originalText === undefined ? {} : { originalText: props.originalText }),
+    originalText: props.originalText,
     diffOpen,
   });
-  if (view.marker === null) return props.children;
   const label = props.marker === "amended" ? gt("amended") : gt("edited");
   return (
     <div className="flex flex-col items-start gap-2">
-      {view.spans === null ? props.children : <RevisionDiff spans={view.spans} />}
+      {spans === null ? props.children : <RevisionDiff spans={spans} />}
       <button
         type="button"
         aria-expanded={diffOpen}

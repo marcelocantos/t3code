@@ -461,82 +461,101 @@ function UserMessageProjectedStatus({ row }: { row: Extract<TimelineRow, { kind:
   );
 }
 
-function UserMessageText(props: {
+interface SentUserMessage {
   readonly text: string;
-  readonly originalText?: string;
-  readonly canEdit: boolean;
   readonly environmentId: EnvironmentId;
-  readonly threadId: ThreadId | null;
   readonly messageId: MessageId;
-  readonly children: ReactNode;
-}) {
+}
+
+function UserMessageText(
+  props: SentUserMessage & {
+    readonly originalText?: string;
+    readonly canEdit: boolean;
+    readonly threadId: ThreadId | null;
+    readonly children: ReactNode;
+  },
+) {
+  const body = (
+    <EditedMessageBody
+      text={props.text}
+      {...(props.originalText === undefined ? {} : { originalText: props.originalText })}
+      marker="edited"
+    >
+      {props.children}
+    </EditedMessageBody>
+  );
+  if (!props.canEdit || props.threadId === null) return body;
+  return (
+    <EditableUserMessage {...props} threadId={props.threadId}>
+      {body}
+    </EditableUserMessage>
+  );
+}
+
+function EditableUserMessage(
+  props: SentUserMessage & { readonly threadId: ThreadId; readonly children: ReactNode },
+) {
   const gt = useGT();
+  const [editing, setEditing] = useState(false);
+  if (editing) return <UserMessageEditor {...props} onClose={() => setEditing(false)} />;
+  return (
+    <>
+      {props.children}
+      <div className="mt-3 flex justify-end">
+        <button
+          type="button"
+          onClick={() => setEditing(true)}
+          className="text-xs font-medium underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-ring"
+        >
+          {gt("Edit")}
+        </button>
+      </div>
+    </>
+  );
+}
+
+function UserMessageEditor(
+  props: SentUserMessage & { readonly threadId: ThreadId; readonly onClose: () => void },
+) {
   const m = useMessages();
   const editSentMessage = useAtomCommand(threadEnvironment.editSentMessage, {
     reportFailure: false,
   });
-  const [editing, setEditing] = useState(false);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  if (editing && props.threadId !== null) {
-    return (
-      <MessageEditForm
-        text={props.text}
-        pending={pending}
-        error={error}
-        onCancel={() => {
-          setEditing(false);
-          setError(null);
-        }}
-        onSubmit={(text) => {
-          const threadId = props.threadId;
-          if (threadId === null || pending) return;
-          setPending(true);
-          setError(null);
-          void editSentMessage({
-            environmentId: props.environmentId,
-            input: {
-              threadId,
-              messageId: props.messageId,
-              text,
-              device: "Web",
-              creationSource: "web",
-            },
-          })
-            .then((result) => {
-              if (result._tag === "Failure") {
-                setError(m(msg("Could not save this edit.")));
-                return;
-              }
-              setEditing(false);
-            })
-            .catch((caught: unknown) => {
-              setError(thrownErrorMessage(caught, m) ?? m(msg("Could not save this edit.")));
-            })
-            .finally(() => setPending(false));
-        }}
-      />
-    );
-  }
   return (
-    <div className="flex flex-col gap-3">
-      <EditedMessageBody
-        text={props.text}
-        {...(props.originalText === undefined ? {} : { originalText: props.originalText })}
-        marker="edited"
-      >
-        {props.children}
-      </EditedMessageBody>
-      {props.canEdit ? (
-        <button
-          type="button"
-          onClick={() => setEditing(true)}
-          className="self-end text-xs font-medium underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-ring"
-        >
-          {gt("Edit")}
-        </button>
-      ) : null}
-    </div>
+    <MessageEditForm
+      text={props.text}
+      pending={pending}
+      error={error}
+      onCancel={props.onClose}
+      onSubmit={(text) => {
+        if (pending) return;
+        setPending(true);
+        setError(null);
+        void editSentMessage({
+          environmentId: props.environmentId,
+          input: {
+            threadId: props.threadId,
+            messageId: props.messageId,
+            text,
+            device: "Web",
+            creationSource: "web",
+          },
+        })
+          .then((result) => {
+            if (result._tag === "Failure") {
+              setError(m(msg("Could not save this edit.")));
+              return;
+            }
+            props.onClose();
+          })
+          .catch((caught: unknown) => {
+            setError(thrownErrorMessage(caught, m) ?? m(msg("Could not save this edit.")));
+          })
+          .finally(() => setPending(false));
+      }}
+    />
   );
 }
 
