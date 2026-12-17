@@ -9,46 +9,54 @@ import { AppText } from "../../components/ui/AppText";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { threadEnvironment } from "../../state/threads";
 
-type SentMessage = {
+interface SentMessage {
   readonly text: string;
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
   readonly messageId: MessageId;
-};
+}
 
-/** Latest text, with the diff behind a marker. Open or closed stays in this control. */
-export function EditedMessage(
-  props: SentMessage & {
-    readonly originalText?: string;
-    readonly marker: "edited" | "amended";
-    readonly canEdit?: boolean;
-    readonly children: ReactNode;
-  },
-) {
+interface EditedMessageProps extends SentMessage {
+  readonly originalText?: string;
+  readonly marker: "edited" | "amended";
+  readonly canEdit?: boolean;
+  readonly children: ReactNode;
+}
+
+/** Keep the ordinary message tree as-is when there is no control to show. */
+export function EditedMessage(props: EditedMessageProps) {
+  if (
+    props.canEdit !== true &&
+    (props.originalText === undefined || props.originalText === props.text)
+  ) {
+    return props.children;
+  }
+  return <MessageEditControls {...props} />;
+}
+
+function MessageEditControls(props: EditedMessageProps) {
   const gt = useGT();
   const [diffOpen, setDiffOpen] = useState(false);
   const [editing, setEditing] = useState(false);
+  if (editing && props.canEdit === true) {
+    return <MessageEditForm {...props} onClose={() => setEditing(false)} />;
+  }
   const view = messageEditView({
     text: props.text,
     ...(props.originalText === undefined ? {} : { originalText: props.originalText }),
     diffOpen,
   });
-  if (view.marker === null && props.canEdit !== true && !editing) return props.children;
-
-  if (editing) return <MessageEditForm {...props} onClose={() => setEditing(false)} />;
-
-  const label = props.marker === "amended" ? gt`amended` : gt`edited`;
   return (
-    <View className="gap-3">
+    <>
       {view.spans === null ? props.children : <RevisionDiff spans={view.spans} />}
-      <View className="flex-row items-center gap-4">
+      <View className="mt-3 flex-row items-center gap-4">
         {view.marker !== null ? (
           <AppText
             accessibilityRole="button"
             onPress={() => setDiffOpen((open) => !open)}
             className="text-xs font-medium underline"
           >
-            {label}
+            {props.marker === "amended" ? gt`amended` : gt`edited`}
           </AppText>
         ) : null}
         {props.canEdit === true ? (
@@ -61,7 +69,7 @@ export function EditedMessage(
           </AppText>
         ) : null}
       </View>
-    </View>
+    </>
   );
 }
 
