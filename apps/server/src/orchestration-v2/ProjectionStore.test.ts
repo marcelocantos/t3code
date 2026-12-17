@@ -9415,6 +9415,26 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
         occurredAt: now,
         payload: { runId, output },
       });
+      const promptDelivery = {
+        attemptId: RunAttemptId.make("attempt:projection-delegated-completion"),
+        revision: {
+          messageId: run.userMessageId,
+          revisionId: CommandId.make("command:prompt-edit"),
+        },
+      };
+      yield* projectionStore.apply({
+        id: EventId.make("event:projection-delegated-completion:prompt"),
+        type: "message.delivery-accepted",
+        threadId,
+        runId,
+        nodeId: rootNodeId,
+        providerInstanceId,
+        occurredAt: now,
+        payload: {
+          ...promptDelivery.revision,
+          prompt: { runId, attemptId: promptDelivery.attemptId },
+        },
+      });
 
       // Lifecycle writers hold the run as it was when the turn started.
       const { delegatedCompletion: _delegatedCompletion, ...staleRun } = run;
@@ -9431,6 +9451,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
           ...staleRun,
           // An earlier submission, read before the latest one landed.
           output: { value: { verdict: "fix-first" }, submittedAt: "2026-11-10T00:00:00.000Z" },
+          promptDelivery: null,
           status: "interrupted",
           completedAt: later,
         },
@@ -9455,6 +9476,7 @@ it.layer(layerTest)("ProjectionStoreV2", (it) => {
       const projection = yield* projectionStore.getThreadProjection(threadId);
       assert.deepEqual(projection.runs[0]?.delegatedCompletion, run.delegatedCompletion);
       assert.deepEqual(projection.runs[0]?.output, output);
+      assert.deepEqual(projection.runs[0]?.promptDelivery, promptDelivery);
       assert.deepEqual(projection.subagents[0]?.completionDelivery, task.completionDelivery);
       assert.deepEqual(
         (yield* projectionStore.getThreadRecords(threadId, ["subagents"], {

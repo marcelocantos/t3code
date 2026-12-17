@@ -423,6 +423,8 @@ export function applyOrchestrationV2ProjectionEvent(
           run.id === event.payload.runId ? { ...run, output: event.payload.output } : run,
         ),
       };
+    case "message.delivery-accepted":
+      return base;
     case "run-attempt.created":
     case "run-attempt.updated": {
       const next = { ...base, attempts: upsertEntity(base.attempts, event.payload) };

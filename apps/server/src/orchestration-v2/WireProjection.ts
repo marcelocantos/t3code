@@ -744,6 +744,11 @@ export function projectDomainEventForWire(
         : event;
 }
 
+/** Delivery receipts drive server-side edit reconciliation and have no client-visible update. */
+export function isThreadEventForWire(stored: Pick<OrchestrationV2StoredEvent, "event">): boolean {
+  return stored.event.type !== "message.delivery-accepted";
+}
+
 // Keyed on the stored event PubSub hands every subscriber, so all of them share one projection
 // and LiveStreamBudget sizes it once. Consumers must not mutate the shared result.
 const projectedStoredEvents = new WeakMap<OrchestrationV2StoredEvent, OrchestrationV2StoredEvent>();

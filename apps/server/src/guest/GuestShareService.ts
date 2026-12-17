@@ -67,6 +67,7 @@ import {
   compactThreadStreamItemForWire,
   makeLiveBodyDeduper,
   projectThreadProjectionForWire,
+  isThreadEventForWire,
   projectTurnItemForDetail,
   threadStreamEventItem,
 } from "../orchestration-v2/WireProjection.ts";
@@ -629,6 +630,7 @@ const make = Effect.gen(function* () {
     const liveThreadItems: Stream.Stream<OrchestrationV2ThreadStreamItem> = orchestrator
       .streamStoredEventsFrom({ threadId: thread.id, afterSequence: snapshot.snapshotSequence })
       .pipe(
+        Stream.filter(isThreadEventForWire),
         Stream.map(threadStreamEventItem),
         // Ending the source here flushes what the coalescer holds, so `ended` is not held back.
         Stream.takeUntil((item) => endsShare(item.event)),

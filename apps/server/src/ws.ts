@@ -220,6 +220,7 @@ import {
 } from "./orchestration-v2/threadHistoryPaging.ts";
 import {
   compactThreadStreamItemForWire,
+  isThreadEventForWire,
   makeLiveBodyDeduper,
   omitProjectionCheckpointFilesForWire,
   projectDomainEventForWire,
@@ -1582,6 +1583,7 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
           afterSequence,
         })
         .pipe(
+          Stream.filter(isThreadEventForWire),
           Stream.map(threadStreamEventItem),
           coalesceThreadLiveStream,
           Stream.mapError(
@@ -1605,6 +1607,7 @@ export const subscribeOrchestrationV2Thread = Effect.fn("ws.orchestrationV2.subs
           skipUnknownEventTypes: true,
         })
         .pipe(
+          Stream.filter(isThreadEventForWire),
           Stream.map((stored) => ({
             kind: "event" as const,
             sequence: stored.sequence,

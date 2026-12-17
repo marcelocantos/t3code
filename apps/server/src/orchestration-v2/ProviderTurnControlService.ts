@@ -1,6 +1,7 @@
 import { projectComposerContextForProvider } from "@t3tools/shared/composerContextReferences";
 import { Quiescence } from "@t3tools/shared/Quiescence";
 import {
+  isEditableSentMessage,
   MessageId,
   type ModelSelection,
   type NodeId,
@@ -9,6 +10,7 @@ import {
   ProviderTurnId,
   RunAttemptId,
   ThreadId,
+  type OrchestrationV2AcceptedMessage,
   withMessageSenderNote,
 } from "@t3tools/contracts";
 import type * as DateTime from "effect/DateTime";
@@ -66,7 +68,7 @@ export interface ProviderTurnControlServiceV2Shape {
     readonly providerTurnId: ProviderTurnId;
     readonly messageId: MessageId;
     readonly modelSelection?: ModelSelection;
-  }) => Effect.Effect<void, ProviderTurnControlError>;
+  }) => Effect.Effect<void | OrchestrationV2AcceptedMessage, ProviderTurnControlError>;
   /** Best effort: a turn that ended or moved sessions picks the selection up when it next starts. */
   readonly applyModelSelection: (input: {
     readonly threadId: ThreadId;
@@ -497,6 +499,13 @@ export const layer: Layer.Layer<
                 }),
               ),
             );
+          if (isEditableSentMessage(message)) {
+            return {
+              messageId: message.id,
+              revisionId: message.editRevision?.id ?? null,
+              text: message.text,
+            };
+          }
         },
         (effect, input) =>
           effect.pipe(

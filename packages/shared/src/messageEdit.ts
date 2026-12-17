@@ -246,6 +246,7 @@ function tokens(text: string): string[] {
 }
 
 const AMENDMENT = /^JEVONS-AMEND (\S+)\n([\s\S]*)$/;
+const AMENDMENT_PREFIX = "JEVONS-AMEND ";
 
 export interface RevisionItem {
   readonly type: string;
@@ -255,6 +256,13 @@ export interface RevisionItem {
   readonly status?: string | undefined;
   readonly correctsMessageId?: string | undefined;
   readonly originalText?: string | undefined;
+}
+
+export function isMessageRevisionRow(item: RevisionItem): boolean {
+  return (
+    (item.type === "user_message" && item.correctsMessageId !== undefined) ||
+    (item.type === "assistant_message" && item.text?.startsWith(AMENDMENT_PREFIX) === true)
+  );
 }
 
 /**
@@ -277,7 +285,7 @@ export function foldRevisionRows<Row extends { readonly item: RevisionItem }>(
     if (item.type === "assistant_message") {
       const text = item.text ?? "";
       const amendment = item.streaming === true ? null : AMENDMENT.exec(text);
-      if (item.streaming === true && text.startsWith("JEVONS-AMEND ")) {
+      if (item.streaming === true && text.startsWith(AMENDMENT_PREFIX)) {
         changed = true;
         continue;
       }

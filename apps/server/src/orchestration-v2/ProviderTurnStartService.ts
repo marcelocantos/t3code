@@ -25,6 +25,8 @@ import {
   isCompactionCommandMessage,
   isDelegatedAppThread,
   isDeliveredProviderTurn,
+  isEditableSentMessage,
+  type OrchestrationV2AcceptedMessage,
   parseGoalCommand,
   RunId,
   RunAttemptId,
@@ -436,6 +438,10 @@ export interface ProviderTurnStartServiceV2Shape {
     readonly runId: RunId;
     readonly willRetry?: boolean;
     readonly launchSlot?: DelegateLaunches.LaunchSlot | undefined;
+    readonly onPromptAccepted?: (
+      attemptId: RunAttemptId,
+      message: OrchestrationV2AcceptedMessage,
+    ) => Effect.Effect<void>;
   }) => Effect.Effect<void, ProviderTurnStartError>;
   readonly failStartingRun: (input: {
     readonly threadId: ThreadId;
@@ -949,11 +955,7 @@ export const layer: Layer.Layer<
     });
 
     const start = Effect.fn("orchestrationV2.providerTurnStart.start")(function* (
-      input: {
-        readonly threadId: ThreadId;
-        readonly runId: RunId;
-        readonly willRetry?: boolean;
-      },
+      input: Parameters<ProviderTurnStartServiceV2Shape["start"]>[0],
       captureStartingRun: (run: OrchestrationV2Run) => void,
       admissionValid: Effect.Effect<boolean> | undefined,
     ) {
@@ -1167,7 +1169,7 @@ export const layer: Layer.Layer<
         resumeSource !== undefined
           ? projection.messages.find((source) => source.id === resumeSource.userMessageId)
           : undefined;
-      const providerMessage = unsentResumeMessage ?? message;
+      let providerMessage = unsentResumeMessage ?? message;
       const settleStartFailure = Effect.fn("ProviderTurnStartService.settleStartFailure")(
         function* (failed: {
           readonly signal: string;
@@ -1199,29 +1201,34 @@ export const layer: Layer.Layer<
           });
         },
       );
-      if (
-        expandAssistantCitationsForProvider(providerMessage.text).length >
-        PROVIDER_SEND_TURN_MAX_INPUT_CHARS
-      ) {
-        yield* writeBeforeStart({
-          run,
-          rootNode,
-          attempt,
-          turnItems: projection.turnItems,
-          signal: "expanded-input-too-long",
-          status: "failed",
-          now: yield* DateTime.now,
-          providerInstanceId: run.providerInstanceId,
-          itemProviderThreadId: providerThread.id,
-          item: {
-            type: "error",
-            title: "Message is too long",
-            failure: makeProviderFailure({
-              class: "validation_error",
-              message: `Message exceeds ${PROVIDER_SEND_TURN_MAX_INPUT_CHARS.toLocaleString("en-US")} characters after expanding quotes. Shorten it and try again.`,
+      const isOversizedPrompt = (text: string) =>
+        expandAssistantCitationsForProvider(text).length > PROVIDER_SEND_TURN_MAX_INPUT_CHARS;
+      const settleOversizedPrompt = () =>
+        DateTime.now.pipe(
+          Effect.flatMap((now) =>
+            writeBeforeStart({
+              run,
+              rootNode,
+              attempt,
+              turnItems: projection.turnItems,
+              signal: "expanded-input-too-long",
+              status: "failed",
+              now,
+              providerInstanceId: run.providerInstanceId,
+              itemProviderThreadId: providerThread.id,
+              item: {
+                type: "error",
+                title: "Message is too long",
+                failure: makeProviderFailure({
+                  class: "validation_error",
+                  message: `Message exceeds ${PROVIDER_SEND_TURN_MAX_INPUT_CHARS.toLocaleString("en-US")} characters after expanding quotes. Shorten it and try again.`,
+                }),
+              },
             }),
-          },
-        });
+          ),
+        );
+      if (isOversizedPrompt(providerMessage.text)) {
+        yield* settleOversizedPrompt();
         return;
       }
       if (
@@ -1814,6 +1821,23 @@ export const layer: Layer.Layer<
       });
       let effectiveHandoffs = handoffs;
       let resumeFellBack = false;
+      if (isEditableSentMessage(providerMessage)) {
+        const messages = yield* projectionStore.getMessagesById(input.threadId, [
+          providerMessage.id,
+        ]);
+        const latest = messages.get(providerMessage.id);
+        if (latest === undefined) {
+          return yield* new ProviderTurnStartError({
+            runId,
+            cause: "The prompt disappeared during startup.",
+          });
+        }
+        if (latest.text !== providerMessage.text && isOversizedPrompt(latest.text)) {
+          yield* settleOversizedPrompt();
+          return;
+        }
+        providerMessage = latest;
+      }
       const slashCommand = isSlashCommandMessage(providerMessage);
       const goalDriver =
         session.driver === "codex" ||
@@ -2965,6 +2989,9 @@ export const layer: Layer.Layer<
         ...(rewoundHandoff === undefined ? {} : { contextHandoffId: rewoundHandoff.id }),
         status: "running",
         startedAt: run.startedAt ?? now,
+        ...(isEditableSentMessage(providerMessage)
+          ? { promptDelivery: run.promptDelivery ?? null }
+          : {}),
       };
       const runningAttempt: OrchestrationV2RunAttempt = {
         ...attempt,
@@ -3160,6 +3187,29 @@ export const layer: Layer.Layer<
       let inlineDeliveredHandoffs: ReadonlyArray<OrchestrationV2ContextHandoff> = [];
       let promptDroppedOnTerminal = false;
       const inlineDeliveryLock = yield* Semaphore.make(1);
+      const onPromptAccepted = input.onPromptAccepted;
+      const acceptPrompt = () =>
+        onPromptAccepted?.(attempt.id, {
+          messageId: providerMessage.id,
+          revisionId: providerMessage.editRevision?.id ?? null,
+          text: providerMessage.text,
+        }) ?? Effect.void;
+      // A handoff can exit without starting a turn or use native resume. Only the actual
+      // prompt-bearing adapter calls can write a delivery receipt.
+      const promptSession =
+        onPromptAccepted !== undefined && isEditableSentMessage(providerMessage)
+          ? {
+              ...session,
+              startTurn: (turn: Parameters<typeof session.startTurn>[0]) =>
+                session.startTurn(turn).pipe(Effect.tap(acceptPrompt)),
+              ...(session.compactThread === undefined
+                ? {}
+                : {
+                    compactThread: (turn: Parameters<typeof session.startTurn>[0]) =>
+                      session.compactThread!(turn).pipe(Effect.tap(acceptPrompt)),
+                  }),
+            }
+          : session;
       // A turn recovered in a fresh native session delivers to that session instead.
       let deliveryTarget = {
         providerThread: runningProviderThread,
@@ -3190,7 +3240,7 @@ export const layer: Layer.Layer<
             persist: persistHandoff,
           });
           if (!(yield* isCurrentAttemptInStatus("running"))) return;
-          const start = compact ? session.compactThread! : session.startTurn;
+          const start = compact ? promptSession.compactThread! : promptSession.startTurn;
           const activeSideChatHandoff = sideChatHandoffForThread(targetThread);
           const pendingSideChatHandoff =
             activeSideChatHandoff === undefined
@@ -3451,8 +3501,8 @@ export const layer: Layer.Layer<
         ),
       );
       const deliverySession = carriesPendingContext
-        ? makeDeliverySession(session, startWithHandoffs)
-        : session;
+        ? makeDeliverySession(promptSession, startWithHandoffs)
+        : promptSession;
       return runExecution.startRootRun({
         commandId: CommandId.make(`command:effect:provider-turn.start:${run.id}`),
         appThread: projection.thread,
