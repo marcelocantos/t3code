@@ -19,7 +19,7 @@ import {
 } from "@t3tools/contracts";
 import { extractToolActivityPresentation } from "@t3tools/client-runtime/work-log/tool-presentation";
 import { classifyToolActivity, collectToolFilePaths } from "@t3tools/shared/toolActivity";
-import { foldRevisionRows } from "@t3tools/shared/messageEdit";
+import { foldRevisionRows, isMessageRevisionRow } from "@t3tools/shared/messageEdit";
 import { formatReadToolLabel, formatSearchToolLabel } from "@t3tools/shared/toolActivityCopy";
 import type { HtmlRenderReference } from "@t3tools/shared/htmlRender";
 import { turnItemDetailRevision } from "@t3tools/client-runtime/work-log/item-detail";
@@ -991,7 +991,7 @@ function reuseTimelineEntries(
   ) {
     return null;
   }
-  // Answer rows can replace a message already present in the retained prefix.
+  // Answers and amendments can replace a row in the retained prefix.
   if (
     appended &&
     input.visibleTurnItems
@@ -999,7 +999,8 @@ function reuseTimelineEntries(
       .some(
         ({ item }) =>
           (item.type === "user_input_request" && item.questionAnswer !== undefined) ||
-          (item.type === "user_message" && item.messageId.startsWith("async-answer:")),
+          (item.type === "user_message" && item.messageId.startsWith("async-answer:")) ||
+          isMessageRevisionRow(item),
       )
   )
     return null;
@@ -1012,6 +1013,7 @@ function reuseTimelineEntries(
     const previousItem = before.visibleTurnItems[index]!;
     const item = input.visibleTurnItems[index]!;
     if (item === previousItem) continue;
+    if (isMessageRevisionRow(previousItem.item) || isMessageRevisionRow(item.item)) return null;
     // Reasoning and plan text re-derive below; only assistant text patches the message.
     if (
       item.item.type === "assistant_message" &&

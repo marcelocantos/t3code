@@ -330,25 +330,30 @@ const resumeSkipsUnknownTypes = (scope: "thread" | "shell") =>
       createdAt: now,
       updatedAt: now,
     } satisfies OrchestrationProjectShell;
-    const insert = (version: number, unknown = false) => sql<{ sequence: number }>`
+    const insert = (version: number, kind: "unknown" | "receipt" | "visible" = "visible") => sql<{
+      sequence: number;
+    }>`
         INSERT INTO orchestration_events (
           event_id, aggregate_kind, stream_id, stream_version, event_type,
           occurred_at, actor_kind, payload_json, metadata_json, application_event_version
         ) VALUES (
           ${`replay:${version}`}, ${scope === "thread" ? "thread" : "project"},
           ${scope === "thread" ? threadId : projectId}, ${version},
-          ${unknown ? "future.event" : scope === "thread" ? "provider-session.detached" : "project.meta-updated"},
+          ${kind === "unknown" ? "future.event" : kind === "receipt" ? "message.delivery-accepted" : scope === "thread" ? "provider-session.detached" : "project.meta-updated"},
           ${now}, 'server', ${JSON.stringify(
-            scope === "thread"
-              ? { providerSessionId: "session:replay", detachedAt: now }
-              : { projectId, updatedAt: now },
+            kind === "receipt"
+              ? { messageId: "message:revision-replay", revisionId: null }
+              : scope === "thread"
+                ? { providerSessionId: "session:replay", detachedAt: now }
+                : { projectId, updatedAt: now },
           )}, '{}', 2
         ) RETURNING sequence
       `;
     const [before] = yield* insert(0);
-    yield* insert(1, true);
-    const [after] = yield* insert(2);
-    const [highWater] = yield* insert(3, true);
+    yield* insert(1, "unknown");
+    if (scope === "thread") yield* insert(2, "receipt");
+    const [after] = yield* insert(3);
+    const [highWater] = yield* insert(4, "unknown");
     const updates = yield* PubSub.unbounded();
     let liveSequence = 0;
     const consume = <A extends { readonly kind: string; readonly sequence?: number }, E, R>(
@@ -358,7 +363,8 @@ const resumeSkipsUnknownTypes = (scope: "thread" | "shell") =>
         Stream.tap((item) =>
           Effect.gen(function* () {
             if (item.kind !== "synchronized") return;
-            const [live] = yield* insert(4);
+            if (scope === "thread") yield* insert(5, "receipt");
+            const [live] = yield* insert(6);
             liveSequence = live!.sequence;
             const events = yield* store
               .readApplicationEvents({
@@ -423,7 +429,7 @@ const resumeSkipsUnknownTypes = (scope: "thread" | "shell") =>
     );
   }).pipe(Effect.scoped, Effect.provide(ReplayTestLayer));
 
-it.effect("thread resume skips unknown types, synchronizes, and receives the live tail", () =>
+it.effect("thread resume and live tail hide internal delivery receipts", () =>
   resumeSkipsUnknownTypes("thread"),
 );
 

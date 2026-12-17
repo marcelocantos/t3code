@@ -1802,6 +1802,65 @@ describe("incremental v2 timeline entries", () => {
     },
   );
 
+  it.each(["completed append", "streaming append then completion"] as const)(
+    "folds an assistant amendment into a reply in the existing timeline on %s",
+    (arrival) => {
+      const fixture = makeStreamingTimelineFixture();
+      const input = {
+        visibleTurnItems: fixture.visibleTurnItems.slice(0, -1),
+        optimisticMessages: [],
+      };
+      const amendment = fixture.visibleTurnItems.at(-1)!;
+      if (amendment.item.type !== "assistant_message")
+        throw new Error("Expected an assistant item");
+      const text = "JEVONS-AMEND history-assistant\nCorrected reply";
+      const completedInput = {
+        ...input,
+        visibleTurnItems: [
+          ...input.visibleTurnItems,
+          {
+            ...amendment,
+            item: {
+              ...amendment.item,
+              text,
+              streaming: false,
+              status: "completed" as const,
+              completedAt: DateTime.makeUnsafe(fixture.time(8)),
+            },
+          },
+        ],
+      };
+      let previous = deriveTimelineEntriesFromVisibleTurnItemsWithState(input);
+      if (arrival === "streaming append then completion") {
+        previous = deriveTimelineEntriesFromVisibleTurnItemsWithState(
+          {
+            ...input,
+            visibleTurnItems: [
+              ...input.visibleTurnItems,
+              { ...amendment, item: { ...amendment.item, text } },
+            ],
+          },
+          previous,
+        );
+        expect(
+          previous.entries.some(
+            (entry) => entry.kind === "message" && entry.message.id === "live-assistant",
+          ),
+        ).toBe(false);
+      }
+      const { entries } = deriveTimelineEntriesFromVisibleTurnItemsWithState(
+        completedInput,
+        previous,
+      );
+      expect(entries).toEqual(deriveTimelineEntriesFromVisibleTurnItems(completedInput));
+      expect(
+        entries.flatMap((entry) =>
+          entry.kind === "message" && entry.message.role === "assistant" ? [entry.message] : [],
+        ),
+      ).toMatchObject([{ id: "history-assistant", text: "Corrected reply", originalText: "Done" }]);
+    },
+  );
+
   it("deduplicates optimistic sends when committed items arrive and retains anchored ordering", () => {
     const fixture = makeStreamingTimelineFixture();
     const input = {

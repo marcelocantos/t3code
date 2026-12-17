@@ -819,6 +819,22 @@ export const OrchestrationV2RunOutput = Schema.Struct({
 });
 export type OrchestrationV2RunOutput = typeof OrchestrationV2RunOutput.Type;
 
+const OrchestrationV2DeliveredMessageRevision = Schema.Struct({
+  messageId: MessageId,
+  revisionId: Schema.NullOr(CommandId),
+});
+const OrchestrationV2RunPromptDelivery = Schema.Struct({
+  attemptId: RunAttemptId,
+  revision: OrchestrationV2DeliveredMessageRevision,
+});
+const OrchestrationV2MessageDeliveryAccepted = Schema.Struct({
+  ...OrchestrationV2DeliveredMessageRevision.fields,
+  prompt: Schema.optional(Schema.Struct({ runId: RunId, attemptId: RunAttemptId })),
+});
+export type OrchestrationV2AcceptedMessage = {
+  readonly text: string;
+} & typeof OrchestrationV2DeliveredMessageRevision.Type;
+
 export const OrchestrationV2Run = Schema.Struct({
   id: RunId,
   threadId: ThreadId,
@@ -865,6 +881,8 @@ export const OrchestrationV2Run = Schema.Struct({
    * the turn started, and their updates must not put an unanswered run back.
    */
   output: Schema.optional(OrchestrationV2RunOutput),
+  /** A tracked prompt is null until the provider accepts it. Older runs lack this field. */
+  promptDelivery: Schema.optional(Schema.NullOr(OrchestrationV2RunPromptDelivery)),
 });
 export type OrchestrationV2Run = typeof OrchestrationV2Run.Type;
 
@@ -1552,6 +1570,16 @@ export const OrchestrationV2ConversationMessage = Schema.Struct({
   /** Text before the first edit. Absent until someone edits the message. */
   originalText: Schema.optional(Schema.String),
   editedAt: Schema.optional(Schema.DateTimeUtc),
+  editRevision: Schema.optional(
+    Schema.Struct({
+      ...OrchestrationV2CreationFields,
+      id: CommandId,
+      device: Schema.String,
+    }),
+  ),
+  providerDelivery: Schema.optional(
+    Schema.NullOr(Schema.Struct({ revisionId: Schema.NullOr(CommandId) })),
+  ),
   /**
    * Set on the word-diff note of an edit. Clients hide the note; the agent
    * still receives it as this message's text.
@@ -1571,6 +1599,18 @@ export const OrchestrationV2ConversationMessage = Schema.Struct({
   ),
 });
 export type OrchestrationV2ConversationMessage = typeof OrchestrationV2ConversationMessage.Type;
+
+export function isEditableSentMessage(message: OrchestrationV2ConversationMessage): boolean {
+  return (
+    message.role === "user" &&
+    message.createdBy === "user" &&
+    message.correctsMessageId === undefined &&
+    message.notification === undefined &&
+    message.delegatedCompletion === undefined &&
+    message.scheduledTaskId === undefined &&
+    message.context?.guest === undefined
+  );
+}
 
 export const OrchestrationV2PlanStep = Schema.Struct({
   id: TrimmedNonEmptyString,
@@ -2271,6 +2311,11 @@ export const OrchestrationV2DomainEvent = Schema.Union([
     ...OrchestrationV2EventBase.fields,
     type: Schema.Literal("run.output-submitted"),
     payload: OrchestrationV2RunOutputSubmitted,
+  }),
+  Schema.Struct({
+    ...OrchestrationV2EventBase.fields,
+    type: Schema.Literal("message.delivery-accepted"),
+    payload: OrchestrationV2MessageDeliveryAccepted,
   }),
   Schema.Struct({
     ...OrchestrationV2EventBase.fields,
@@ -3241,6 +3286,11 @@ export const OrchestrationV2DomainEventJson = Schema.Union([
   }),
   Schema.Struct({
     ...OrchestrationV2JsonEventBaseFields,
+    type: Schema.Literal("message.delivery-accepted"),
+    payload: OrchestrationV2MessageDeliveryAccepted,
+  }),
+  Schema.Struct({
+    ...OrchestrationV2JsonEventBaseFields,
     type: Schema.Literal("run-attempt.created"),
     payload: OrchestrationV2RunAttemptJson,
   }),
@@ -3882,6 +3932,13 @@ export type OrchestrationV2Command = typeof OrchestrationV2Command.Type;
 
 // Excluded from dispatchCommand so only the server can send these.
 const OrchestrationV2InternalCommand = Schema.Union([
+  Schema.Struct({
+    type: Schema.Literal("message.delivery.accept"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    ...OrchestrationV2MessageDeliveryAccepted.fields,
+    text: Schema.String,
+  }),
   // The server issues this after checking the value against the run's declared schema.
   Schema.Struct({
     type: Schema.Literal("run.output.submit"),

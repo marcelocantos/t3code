@@ -5,12 +5,21 @@ import {
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
+  ProviderThreadId,
+  ProviderTurnId,
   ThreadId,
 } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Queue from "effect/Queue";
+import * as Stream from "effect/Stream";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
+import * as EffectWorker from "./EffectWorker.ts";
+import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
@@ -18,9 +27,10 @@ import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 
 const instanceId = ProviderInstanceId.make("codex");
+const driver = ProviderDriverKind.make("codex");
 const adapter = {
   instanceId,
-  driver: ProviderDriverKind.make("codex"),
+  driver,
   getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
   planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" as const }),
   openSession: () => Effect.die("The edit test does not start a provider"),
@@ -38,9 +48,243 @@ const layerTest = Layer.mergeAll(
 );
 
 const authored = { createdBy: "user" as const, creationSource: "web" as const };
+const red = "please move the red square to the left side now";
+const blue = "please move the blue square to the left side now";
+const green = "please move the green square to the left side now";
+const redToBlue =
+  "📐✏️ Web: «please move the red square to…» please move the [red→blue] square to the …";
+const blueToGreen =
+  "📐✏️ Web: «please move the blue square to…» please move the [blue→green] square to the …";
+
+it.live.each([
+  "before the read",
+  "during open",
+  "during acceptance",
+  "after start",
+  "two edits",
+  "during steering acceptance",
+] as const)("delivers exactly the intended text for %s", (moment) =>
+  Effect.gen(function* () {
+    const openEntered = yield* Deferred.make<void>();
+    const finishOpen = yield* Deferred.make<void>();
+    const finishAcceptance = yield* Deferred.make<void>();
+    const steerEntered = yield* Deferred.make<void>();
+    const steerId = MessageId.make(`message:edit:${moment}:steer`);
+    const deliveries: string[] = [];
+    const registry = ProviderAdapterRegistry.layerSingle({
+      ...adapter,
+      openSession: (input) =>
+        Effect.gen(function* () {
+          yield* Deferred.succeed(openEntered, undefined);
+          yield* Deferred.await(finishOpen);
+          const queue = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+          const now = yield* DateTime.now;
+          return {
+            instanceId,
+            driver,
+            providerSessionId: input.providerSessionId,
+            providerSession: {
+              id: input.providerSessionId,
+              driver,
+              providerInstanceId: instanceId,
+              status: "ready",
+              cwd: input.runtimePolicy.cwd ?? "/fallback",
+              model: input.modelSelection.model,
+              capabilities: CodexProviderCapabilitiesV2,
+              createdAt: now,
+              updatedAt: now,
+              lastError: null,
+            },
+            events: Stream.fromQueue(queue),
+            ensureThread: ({ threadId }) =>
+              Effect.succeed({
+                id: ProviderThreadId.make(`provider-thread:${threadId}`),
+                driver,
+                providerInstanceId: instanceId,
+                providerSessionId: input.providerSessionId,
+                appThreadId: threadId,
+                ownerNodeId: null,
+                nativeThreadRef: { driver, nativeId: String(threadId), strength: "strong" },
+                nativeConversationHeadRef: null,
+                status: "idle",
+                firstRunOrdinal: null,
+                lastRunOrdinal: null,
+                handoffIds: [],
+                forkedFrom: null,
+                createdAt: now,
+                updatedAt: now,
+              }),
+            resumeThread: ({ providerThread }) => Effect.succeed(providerThread),
+            startTurn: (turn) =>
+              Effect.gen(function* () {
+                deliveries.push(turn.message.text);
+                const startedAt = yield* DateTime.now;
+                yield* Queue.offer(queue, {
+                  type: "provider_turn.updated",
+                  driver,
+                  providerTurn: {
+                    id: ProviderTurnId.make(`provider-turn:${turn.attemptId}`),
+                    providerThreadId: turn.providerThread.id,
+                    nodeId: turn.rootNodeId,
+                    runAttemptId: turn.attemptId,
+                    nativeTurnRef: {
+                      driver,
+                      nativeId: String(turn.attemptId),
+                      strength: "strong",
+                    },
+                    ordinal: turn.providerTurnOrdinal,
+                    status: "running",
+                    startedAt,
+                    completedAt: null,
+                  },
+                });
+                if (moment === "during acceptance") yield* Deferred.await(finishAcceptance);
+              }),
+            steerTurn: (turn) =>
+              Effect.gen(function* () {
+                deliveries.push(turn.message.text);
+                if (turn.message.messageId === steerId) {
+                  yield* Deferred.succeed(steerEntered, undefined);
+                  yield* Deferred.await(finishAcceptance);
+                }
+              }),
+            interruptTurn: () => Effect.void,
+            respondToRuntimeRequest: () => Effect.void,
+            readThreadSnapshot: () => Effect.die("unused readThreadSnapshot"),
+            rollbackThread: () => Effect.die("unused rollbackThread"),
+            forkThread: () => Effect.die("unused forkThread"),
+          } satisfies ProviderAdapter.ProviderAdapterV2SessionRuntime;
+        }),
+    });
+    yield* Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const threadId = ThreadId.make(`thread:edit:${moment}`);
+      const messageId = MessageId.make(`message:edit:${moment}`);
+      const edit = (text: string, suffix: string, target = messageId) =>
+        orchestrator.dispatch({
+          type: "message.edit",
+          commandId: CommandId.make(`command:edit:${moment}:${suffix}`),
+          threadId,
+          messageId: target,
+          text,
+          device: "Web",
+          ...authored,
+        });
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make(`command:edit:create:${moment}`),
+        threadId,
+        projectId: ProjectId.make("project:message-edit"),
+        title: "Edit",
+        modelSelection: { instanceId, model: "gpt-5" },
+        runtimeMode: "approval-required",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        ...authored,
+      });
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make(`command:edit:send:${moment}`),
+        threadId,
+        messageId,
+        text: moment === "during steering acceptance" ? "keep the session open" : red,
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+        ...authored,
+      });
+      if (moment === "before the read") yield* edit(blue, "first");
+
+      const running = yield* eventSink
+        .stream({
+          threadId,
+          afterSequence: yield* eventSink.latestSequence({ threadId }),
+          eventType: "provider-turn.updated",
+        })
+        .pipe(
+          Stream.filter(
+            ({ event }) =>
+              event.type === "provider-turn.updated" && event.payload.status === "running",
+          ),
+          Stream.take(1),
+          Stream.runDrain,
+          Effect.forkScoped,
+        );
+      const start = yield* worker.drain().pipe(Effect.forkScoped);
+      yield* Deferred.await(openEntered);
+      if (moment === "during open") yield* edit(blue, "first");
+      yield* Deferred.succeed(finishOpen, undefined);
+      yield* Fiber.join(running);
+      if (moment === "during acceptance") {
+        yield* edit(blue, "first");
+        assert.deepEqual(deliveries, [red]);
+        yield* Deferred.succeed(finishAcceptance, undefined);
+      }
+      yield* Fiber.join(start);
+      if (moment === "during steering acceptance") {
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("command:edit:steer"),
+          threadId,
+          messageId: steerId,
+          text: red,
+          attachments: [],
+          dispatchMode: { type: "start_immediately" },
+          deliveryIntent: "auto",
+          ...authored,
+        });
+        const steer = yield* worker.drain().pipe(Effect.forkScoped);
+        yield* Deferred.await(steerEntered);
+        yield* edit(blue, "first", steerId);
+        const before = yield* orchestrator.getThreadProjection(threadId);
+        assert.isFalse(before.messages.some((message) => message.correctsMessageId === steerId));
+        yield* Deferred.succeed(finishAcceptance, undefined);
+        yield* Fiber.join(steer);
+        assert.deepEqual(deliveries, ["keep the session open", red, redToBlue]);
+        return;
+      }
+      if (moment === "after start" || moment === "two edits") {
+        yield* edit(blue, "first");
+        if (moment === "two edits") {
+          yield* edit(green, "second");
+          yield* edit(green, "second");
+        }
+        yield* worker.drain();
+      }
+      const projection = yield* orchestrator.getThreadProjection(threadId);
+      const edited = projection.messages.find((message) => message.id === messageId);
+      assert.equal(edited?.originalText, red);
+      const prompt = projection.runs.find((run) => run.userMessageId === messageId)?.promptDelivery;
+      assert.equal(prompt?.revision.messageId, messageId);
+      if (moment === "before the read" || moment === "during open") {
+        assert.equal(prompt?.revision.revisionId, edited?.editRevision?.id);
+        assert.deepEqual(deliveries, [blue]);
+        assert.isFalse(
+          projection.messages.some((message) => message.correctsMessageId === messageId),
+        );
+      } else {
+        assert.isNull(prompt?.revision.revisionId);
+        assert.deepEqual(
+          deliveries,
+          moment === "two edits" ? [red, redToBlue, blueToGreen] : [red, redToBlue],
+        );
+      }
+    }).pipe(
+      Effect.provide(
+        ProviderReplayHarness.layerWithRegistry(
+          { name: `message-edit-${moment.replaceAll(" ", "-")}` },
+          registry,
+          { runEffectWorker: false },
+        ),
+      ),
+    );
+  }),
+);
 
 it.layer(layerTest)("message.edit", (it) => {
-  it.effect("stores the original and the new text, and tells the agent with a word-diff note", () =>
+  it.effect("keeps the original and saves the new text before any provider delivery", () =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const projections = yield* ProjectionStore.ProjectionStoreV2;
@@ -85,11 +329,7 @@ it.layer(layerTest)("message.edit", (it) => {
       assert.equal(edited?.text, "please move the blue square to the left side now");
       assert.equal(edited?.originalText, "please move the red square to the left side now");
       assert.isNotNull(edited?.editedAt ?? null);
-      assert.equal(note?.role, "user");
-      assert.equal(
-        note?.text,
-        "📐✏️ Web: «please move the red square to…» please move the [red→blue] square to the …",
-      );
+      assert.isUndefined(note);
       assert.equal(
         messages.filter(
           (message) => message.correctsMessageId === undefined && message.role === "user",
