@@ -33,7 +33,7 @@ import {
   type PluginBridgeSurfaceNode,
   type PluginBridgeTree,
 } from "./pluginBridgeHost";
-import type { PluginAgentControls } from "./PluginPanels";
+import type { PluginAgentControls } from "./pluginRowMenu";
 import { SurfaceBlock, type SurfaceAction } from "./PluginSurfaceSheet";
 import { confirmAsync, usePluginRequests } from "./usePluginRequests";
 

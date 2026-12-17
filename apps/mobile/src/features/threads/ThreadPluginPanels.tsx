@@ -31,12 +31,12 @@ import {
   threadPluginPanels,
 } from "../plugins/pluginAtoms";
 import { PluginBridgeHost, useOpenPluginPage } from "../plugins/PluginBridge";
+import { PluginPanels, pluginFrameAgentKey } from "../plugins/PluginPanels";
 import {
-  PluginPanels,
-  pluginFrameAgentKey,
+  PLUGIN_ICON_SYMBOLS,
+  pluginAgentRunState,
   type PluginAgentControls,
-} from "../plugins/PluginPanels";
-import { PLUGIN_ICON_SYMBOLS, pluginAgentRunState } from "../plugins/pluginRowMenu";
+} from "../plugins/pluginRowMenu";
 
 /** The message each row's agent action last sent, by thread key and row key, for this session. */
 const sentAgentPromptsAtom = Atom.make<

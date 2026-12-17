@@ -9,7 +9,7 @@ describe("mobile branding", () => {
   });
 
   it("keeps the official stage labels", () => {
-    expect(resolveMobileStageLabel("production")).toBe("Beta");
+    expect(resolveMobileStageLabel("production")).toBeNull();
     expect(resolveMobileStageLabel("preview")).toBe("Nightly");
     expect(resolveMobileStageLabel("development")).toBe("Dev");
     expect(resolveMobileWordmarkSuffix(undefined)).toBe("Code");

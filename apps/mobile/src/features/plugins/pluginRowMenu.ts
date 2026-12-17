@@ -129,6 +129,16 @@ const ACTIVE_RUN_STATUSES: ReadonlySet<OrchestrationV2RunStatus> = new Set([
  * Where a row's agent prompt is: still in this device's outbox, running (Stop interrupts it), or
  * done. A run belongs to the prompt when the run's user message is the one the row sent.
  */
+type AgentRunState = ReturnType<typeof pluginAgentRunState>;
+
+/** Thread panels submit agent prompts into their thread; environment panels have none. */
+export interface PluginAgentControls {
+  readonly stateOf: (rowKey: string) => AgentRunState;
+  /** Resolve to an error message, or null on success. */
+  readonly start: (rowKey: string, prompt: string) => Promise<string | null>;
+  readonly stop: (runId: RunId) => Promise<string | null>;
+}
+
 export function pluginAgentRunState(input: {
   readonly messageId: MessageId | undefined;
   readonly queuedMessageIds: ReadonlySet<MessageId>;

@@ -8,7 +8,6 @@ import type {
   PluginPanelRow,
   PluginPanelSnapshot,
   PluginPanelTarget,
-  RunId,
 } from "@t3tools/contracts";
 import { AsyncResult } from "effect/reactivity";
 import { T, useGT, useMessages } from "gt-react-native";
@@ -39,21 +38,11 @@ import {
   growPluginRowWindow,
   pluginPanelHeight,
   pluginRowMenu,
-  type pluginAgentRunState,
+  type PluginAgentControls,
 } from "./pluginRowMenu";
 import { usePluginRequests, type PluginRowScope } from "./usePluginRequests";
 
 type ListPanel = Exclude<PluginPanel, { kind: "web" }>;
-type AgentRunState = ReturnType<typeof pluginAgentRunState>;
-
-/** Thread panels submit agent prompts into their thread; environment panels have none. */
-export interface PluginAgentControls {
-  readonly stateOf: (rowKey: string) => AgentRunState;
-  /** Resolve to an error message, or null on success. */
-  readonly start: (rowKey: string, prompt: string) => Promise<string | null>;
-  readonly stop: (runId: RunId) => Promise<string | null>;
-}
-
 export const pluginRowKey = (pluginId: string, panelId: string, rowId: string) =>
   `${pluginId}/${panelId}/${rowId}`;
 /** The agent key of a web panel's own requests, apart from any row's. */
