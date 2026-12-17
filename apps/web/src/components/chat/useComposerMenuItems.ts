@@ -36,6 +36,12 @@ import {
   getProviderSlashCommandsForSlashMenu,
 } from "@t3tools/client-runtime/providerSkills";
 import { searchProviderSkills } from "../../providerSkillSearch";
+import {
+  pluginCompletionItemId,
+  withPluginCompletions,
+  type PluginCompletionChoice,
+} from "@t3tools/client-runtime/composerPluginCompletions";
+import { usePluginCompletions } from "../plugins/usePluginCompletions";
 import { useProjects, useVisibleThreadShells } from "~/state/entities";
 import { useEnvironmentIdentities, useEnvironmentMachines } from "~/state/environments";
 import { offersLinkedEnvironmentsAtom } from "~/state/peerLinks";
@@ -66,6 +72,15 @@ const MODEL_COMMAND_DESCRIPTION = msg("Switch response model for this thread");
 const SIDE_COMMAND_DESCRIPTION = msg("Ask a side question in a new side chat");
 const BTW_COMMAND_DESCRIPTION = msg("Same as /side");
 const CLEAR_COMMAND_DESCRIPTION = msg("Start a fresh session; earlier messages stay visible");
+
+const pluginMenuItem = (choice: PluginCompletionChoice): ComposerCommandItem => ({
+  id: pluginCompletionItemId(choice),
+  type: "plugin",
+  sourceLabel: choice.group.label,
+  insert: choice.item.insert,
+  label: choice.item.label,
+  description: choice.item.detail ?? "",
+});
 const EMPTY_PULL_REQUEST_LIST_TARGETS: ReadonlyArray<EnvironmentQueryTarget<PullRequestListInput>> =
   [];
 
@@ -76,6 +91,7 @@ export function useComposerMenuItems({
   linkedEnvironments,
   gitCwd,
   activeThreadId,
+  activeProjectId,
   pullRequestProjectId,
   pullRequestRepository,
   threadPullRequests,
@@ -97,6 +113,7 @@ export function useComposerMenuItems({
   readonly linkedEnvironments: ReadonlyMap<EnvironmentId, string>;
   readonly gitCwd: string | null;
   readonly activeThreadId: ThreadId | null;
+  readonly activeProjectId: ProjectId | null;
   readonly pullRequestProjectId: ProjectId | null;
   readonly pullRequestRepository: string | null;
   readonly threadPullRequests: ReadonlyArray<ThreadPullRequestLink> | undefined;
@@ -175,6 +192,15 @@ export function useComposerMenuItems({
           },
         ];
   const pullRequestLookup = usePullRequestList(pullRequestListTargets);
+  const pluginTrigger =
+    composerTriggerKind === "path" ? "@" : composerTriggerKind === "pull-request" ? "#" : null;
+  const plugin = usePluginCompletions({
+    environmentId,
+    threadId: activeThreadId,
+    projectId: activeProjectId,
+    trigger: pluginTrigger,
+    query: pluginTrigger === null ? "" : (composerTrigger?.query ?? ""),
+  });
   const pullRequestTriggerNumber = (() => {
     if (composerTrigger?.kind !== "pull-request" || composerTrigger.query.length === 0) {
       return null;
@@ -219,7 +245,7 @@ export function useComposerMenuItems({
     machine: environmentMachines.get(identity.environmentId) ?? ("server" as const),
   }));
 
-  const items = ((): ComposerCommandItem[] => {
+  const builtInItems = ((): ComposerCommandItem[] => {
     if (!composerTrigger) return [];
     if (composerTrigger.kind === "path") {
       return [
@@ -437,7 +463,13 @@ export function useComposerMenuItems({
     }
     return [];
   })();
+  const items =
+    pluginTrigger === null
+      ? builtInItems
+      : withPluginCompletions(builtInItems, plugin.completions, pluginMenuItem);
+  const pluginNarrowed = plugin.completions?.narrowed === true;
   const isLoading =
+    (pluginNarrowed && plugin.isPending) ||
     (composerTriggerKind === "path" && workspaceEntries.isPending) ||
     ((composerTriggerKind === "skill" || composerTriggerKind === "slash-command") &&
       workspaceSkillsScanning) ||
@@ -449,6 +481,7 @@ export function useComposerMenuItems({
         pullRequestTriggerNumber !== debouncedPullRequestNumber ||
         exactPullRequestLookup.isPending));
   const emptyState = (() => {
+    if (pluginNarrowed) return gt`No matching suggestions.`;
     if (composerTriggerKind === "skill") {
       return gt`No skills found. Try / to browse provider commands.`;
     }

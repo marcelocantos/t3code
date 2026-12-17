@@ -48,6 +48,34 @@ import {
   ChatGptHandoffInput,
   ChatGptHandoffState,
 } from "./providerSetup.ts";
+import {
+  PluginActionResult,
+  PluginLinkCard,
+  PluginCompletionInput,
+  PluginCompletions,
+  PluginCompletionSourcesState,
+  PluginLinkActivateInput,
+  PluginLinkActivation,
+  PluginLinkCardInput,
+  PluginLinkResolution,
+  PluginLinksState,
+  PluginPanelActionInput,
+  PluginPanelRequestError,
+  PluginPanelsState,
+  PluginPanelSurfaceInput,
+  PluginSurface,
+  PluginThreadPostersState,
+  PluginThreadPostingError,
+  PluginThreadPostingInput,
+  SubscribeEnvironmentPluginPanelsInput,
+  SubscribePluginThreadPostersInput,
+  SubscribePluginPanelsInput,
+} from "./panelPlugins.ts";
+import {
+  PluginDiscoveryActionError,
+  PluginDiscoveryActionInput,
+  PluginDiscoverySnapshot,
+} from "./pluginDiscovery.ts";
 import * as Schema from "effect/Schema";
 import * as Rpc from "effect/rpc/Rpc";
 import * as RpcGroup from "effect/rpc/RpcGroup";
@@ -801,6 +829,20 @@ export const WS_METHODS = {
   subscribeTerminalMetadata: "subscribeTerminalMetadata",
   subscribePreviewEvents: "subscribePreviewEvents",
   subscribeHtmlPreviewTheme: "subscribeHtmlPreviewTheme",
+  subscribePluginPanels: "subscribePluginPanels",
+  subscribeEnvironmentPluginPanels: "subscribeEnvironmentPluginPanels",
+  pluginPanelsAct: "pluginPanels.act",
+  pluginPanelsSurface: "pluginPanels.surface",
+  subscribePluginLinks: "subscribePluginLinks",
+  pluginLinksCard: "pluginLinks.card",
+  pluginLinksResolve: "pluginLinks.resolve",
+  pluginLinksActivate: "pluginLinks.activate",
+  subscribePluginCompletions: "subscribePluginCompletions",
+  pluginCompletionsComplete: "pluginCompletions.complete",
+  subscribePluginDiscovery: "subscribePluginDiscovery",
+  pluginDiscoveryAct: "pluginDiscovery.act",
+  subscribePluginThreadPosters: "subscribePluginThreadPosters",
+  pluginThreadPostersSet: "pluginThreadPosters.set",
   subscribeDiscoveredLocalServers: "subscribeDiscoveredLocalServers",
   subscribeDeviceState: "subscribeDeviceState",
   subscribeServerConfig: "subscribeServerConfig",
@@ -2264,6 +2306,99 @@ const WsPreviewStopLocalServerRpc = Rpc.make(WS_METHODS.previewStopLocalServer, 
   error: Schema.Union([PreviewStopLocalServerError, EnvironmentAuthorizationError]),
 });
 
+const WsSubscribePluginPanelsRpc = Rpc.make(WS_METHODS.subscribePluginPanels, {
+  payload: SubscribePluginPanelsInput,
+  success: PluginPanelsState,
+  error: EnvironmentAuthorizationError,
+  stream: true,
+});
+
+const WsSubscribeEnvironmentPluginPanelsRpc = Rpc.make(
+  WS_METHODS.subscribeEnvironmentPluginPanels,
+  {
+    payload: SubscribeEnvironmentPluginPanelsInput,
+    success: PluginPanelsState,
+    error: EnvironmentAuthorizationError,
+    stream: true,
+  },
+);
+
+const WsPluginPanelsActRpc = Rpc.make(WS_METHODS.pluginPanelsAct, {
+  payload: PluginPanelActionInput,
+  success: PluginActionResult,
+  error: Schema.Union([PluginPanelRequestError, EnvironmentAuthorizationError]),
+});
+
+const WsPluginPanelsSurfaceRpc = Rpc.make(WS_METHODS.pluginPanelsSurface, {
+  payload: PluginPanelSurfaceInput,
+  success: PluginSurface,
+  error: Schema.Union([PluginPanelRequestError, EnvironmentAuthorizationError]),
+});
+
+const WsSubscribePluginLinksRpc = Rpc.make(WS_METHODS.subscribePluginLinks, {
+  payload: Schema.Struct({}),
+  success: PluginLinksState,
+  error: EnvironmentAuthorizationError,
+  stream: true,
+});
+
+const WsPluginLinksCardRpc = Rpc.make(WS_METHODS.pluginLinksCard, {
+  payload: PluginLinkCardInput,
+  success: PluginLinkCard,
+  error: Schema.Union([PluginPanelRequestError, EnvironmentAuthorizationError]),
+});
+
+const WsPluginLinksResolveRpc = Rpc.make(WS_METHODS.pluginLinksResolve, {
+  payload: PluginLinkCardInput,
+  success: PluginLinkResolution,
+  error: Schema.Union([PluginPanelRequestError, EnvironmentAuthorizationError]),
+});
+
+const WsPluginLinksActivateRpc = Rpc.make(WS_METHODS.pluginLinksActivate, {
+  payload: PluginLinkActivateInput,
+  success: PluginLinkActivation,
+  error: Schema.Union([PluginPanelRequestError, EnvironmentAuthorizationError]),
+});
+
+const WsSubscribePluginCompletionsRpc = Rpc.make(WS_METHODS.subscribePluginCompletions, {
+  payload: Schema.Struct({}),
+  success: PluginCompletionSourcesState,
+  error: EnvironmentAuthorizationError,
+  stream: true,
+});
+
+const WsPluginCompletionsCompleteRpc = Rpc.make(WS_METHODS.pluginCompletionsComplete, {
+  payload: PluginCompletionInput,
+  success: PluginCompletions,
+  error: EnvironmentAuthorizationError,
+});
+
+const WsSubscribePluginDiscoveryRpc = Rpc.make(WS_METHODS.subscribePluginDiscovery, {
+  payload: Schema.Struct({}),
+  success: PluginDiscoverySnapshot,
+  error: EnvironmentAuthorizationError,
+  stream: true,
+});
+
+const WsPluginDiscoveryActRpc = Rpc.make(WS_METHODS.pluginDiscoveryAct, {
+  payload: PluginDiscoveryActionInput,
+  success: Schema.Void,
+  error: Schema.Union([PluginDiscoveryActionError, EnvironmentAuthorizationError]),
+});
+
+const WsSubscribePluginThreadPostersRpc = Rpc.make(WS_METHODS.subscribePluginThreadPosters, {
+  payload: SubscribePluginThreadPostersInput,
+  success: PluginThreadPostersState,
+  error: EnvironmentAuthorizationError,
+  stream: true,
+});
+
+const WsPluginThreadPostersSetRpc = Rpc.make(WS_METHODS.pluginThreadPostersSet, {
+  payload: PluginThreadPostingInput,
+  success: Schema.Void,
+  error: Schema.Union([PluginThreadPostingError, EnvironmentAuthorizationError]),
+});
+
 const WsSubscribeDiscoveredLocalServersRpc = Rpc.make(WS_METHODS.subscribeDiscoveredLocalServers, {
   payload: Schema.Struct({
     configuredUrls: Schema.optional(ConfiguredLocalServerUrls),
@@ -2987,6 +3122,20 @@ export const WsRpcGroup = RpcGroup.make(
   WsSubscribePreviewEventsRpc,
   WsSubscribeHtmlPreviewThemeRpc,
   WsPreviewStopLocalServerRpc,
+  WsSubscribePluginPanelsRpc,
+  WsSubscribeEnvironmentPluginPanelsRpc,
+  WsPluginPanelsActRpc,
+  WsPluginPanelsSurfaceRpc,
+  WsSubscribePluginLinksRpc,
+  WsPluginLinksCardRpc,
+  WsPluginLinksResolveRpc,
+  WsPluginLinksActivateRpc,
+  WsSubscribePluginCompletionsRpc,
+  WsPluginCompletionsCompleteRpc,
+  WsSubscribePluginDiscoveryRpc,
+  WsPluginDiscoveryActRpc,
+  WsSubscribePluginThreadPostersRpc,
+  WsPluginThreadPostersSetRpc,
   WsSubscribeDiscoveredLocalServersRpc,
   WsDeviceConfigureRpc,
   WsDeviceListRpc,

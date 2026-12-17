@@ -146,7 +146,8 @@ function DialogPopup({
   showCloseButton?: boolean;
   closeButtonSize?: ButtonSize;
   bottomStickOnMobile?: boolean;
-  variant?: "default" | "media";
+  /** `modeless` leaves the page usable around the dialog: no backdrop, clicks pass beside it. */
+  variant?: "default" | "media" | "modeless";
   mediaControlsPlacement?: "inside" | "outside";
 }) {
   const gt = useGT();
@@ -170,7 +171,8 @@ function DialogPopup({
         className={cn(
           variant === "media" ? DIALOG_MEDIA_POPUP_CLASS : DIALOG_POPUP_CLASS,
           "row-start-2 text-popover-foreground",
-          variant === "default" && "max-h-full max-w-lg",
+          variant !== "media" && "max-h-full max-w-lg",
+          variant === "modeless" && "pointer-events-auto shadow-2xl",
           bottomStickOnMobile && DIALOG_MOBILE_SHEET_CLASS,
           className,
         )}
@@ -198,12 +200,15 @@ function DialogPopup({
   return (
     <DialogPortal>
       {/* Media opens from inside other overlays (a composer chip, a popover), so it sits above them. */}
-      <DialogBackdrop className={variant === "media" ? "z-[60]" : undefined} variant={variant} />
+      {variant === "modeless" ? null : (
+        <DialogBackdrop className={variant === "media" ? "z-[60]" : undefined} variant={variant} />
+      )}
       <DialogViewport
         className={cn(
           bottomStickOnMobile && "max-sm:grid-rows-[1fr_auto] max-sm:p-0 max-sm:pt-12",
           variant === "media" &&
             "z-[60] grid-rows-1 place-items-center px-4 max-[8rem]:px-0 pb-6 pt-[calc(var(--media-dialog-titlebar-height,0px)+1.5rem)] [-webkit-app-region:no-drag]",
+          variant === "modeless" && "pointer-events-none",
           variant === "media" &&
             mediaControlsPlacement === "inside" &&
             "pt-[min(calc(var(--media-dialog-titlebar-height,0px)+1.5rem),50dvh)]",

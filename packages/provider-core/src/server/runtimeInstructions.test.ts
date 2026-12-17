@@ -6,6 +6,41 @@ import {
 } from "./runtimeInstructions.ts";
 
 describe("buildRuntimeInstructions", () => {
+  it("appends an enabled plugin's instruction and leaves others out", () => {
+    const enabled = "Enabled plugin instruction.";
+    const disabled = "Disabled plugin instruction.";
+    const withPlugin = buildRuntimeInstructions({
+      harness: "Codex",
+      pluginInstructions: [{ id: "github.com/acme/ledger", text: enabled }],
+    });
+    const without = buildRuntimeInstructions({ harness: "Codex" });
+
+    assert.include(
+      withPlugin,
+      `<plugin_instructions id="github.com/acme/ledger">\n${enabled}\n</plugin_instructions>`,
+    );
+    assert.notInclude(withPlugin, disabled);
+    assert.notInclude(without, "plugin_instructions");
+    assert.equal(without, buildRuntimeInstructions({ harness: "Codex", pluginInstructions: [] }));
+  });
+
+  it("drops an over-long, unsafe or unidentified instruction", () => {
+    const instructions = buildRuntimeInstructions({
+      harness: "Codex",
+      pluginInstructions: [
+        { id: "github.com/acme/ledger", text: "a".repeat(1_025) },
+        { id: "github.com/acme/ledger", text: "has <tag>" },
+        { id: "Not An Id", text: "kept words" },
+        { id: "github.com/acme/ok", text: "kept\u0000words" },
+      ],
+    });
+
+    assert.notInclude(instructions, "aaaa");
+    assert.notInclude(instructions, "has <tag>");
+    assert.notInclude(instructions, "kept words");
+    assert.include(instructions, "keptwords");
+  });
+
   it("lists a multi-folder thread's folders and leaves single-folder text unchanged", () => {
     const base = { runtimeMode: "full-access", interactionMode: "default" } as const;
     const single = buildRuntimeInstructions({ harness: "Codex" });

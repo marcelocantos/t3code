@@ -6,6 +6,8 @@
 
 <h1 align="center">T3 Code</h1>
 
+> **Fork:** This fork supports external sidebar plugins that advertise themselves for one-click enabling. Install the macOS Apple Silicon **T3 Code+** release alongside the official app using the [installation guide](docs/operations/panel-plugins.md#install-the-macos-plugin-build); plugin authors start with [Discovery](docs/operations/panel-plugins.md#discovery).
+
 <p align="center">The open-source control plane for coding agents.</p>
 
 <p align="center">

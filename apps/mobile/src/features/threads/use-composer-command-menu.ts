@@ -83,6 +83,22 @@ import {
 import type { ModelOption } from "../../lib/modelOptions";
 import type { MessageResolver } from "../../i18n/messages";
 import type { ComposerCommandItem } from "./ComposerCommandPopover";
+import {
+  pluginCompletionInsertText,
+  pluginCompletionItemId,
+  withPluginCompletions,
+  type PluginCompletionChoice,
+} from "@t3tools/client-runtime/composerPluginCompletions";
+import { usePluginCompletions } from "../plugins/usePluginCompletions";
+
+const pluginMenuItem = (choice: PluginCompletionChoice): ComposerCommandItem => ({
+  id: pluginCompletionItemId(choice),
+  type: "plugin",
+  sourceLabel: choice.group.label,
+  insert: choice.item.insert,
+  label: choice.item.label,
+  description: choice.item.detail ?? "",
+});
 import { scoreSlashSkillQuery } from "./composerSlashSkillSearch";
 import { awaitAtomResult, settleAsyncResult } from "@t3tools/client-runtime/state/runtime";
 import * as Effect from "effect/Effect";
@@ -271,6 +287,8 @@ export function resolveComposerCommandSelection(input: {
     replacement = `/${item.command.name} `;
   } else if (item.type === "model") {
     replacement = `${formatComposerModelMention(item.option.selection.instanceId, item.option.selection.model)} `;
+  } else if (item.type === "plugin") {
+    replacement = `${pluginCompletionInsertText(item.insert)} `;
   }
   return replaceTextRange(draftMessage, trigger.rangeStart, trigger.rangeEnd, replacement);
 }
@@ -284,6 +302,7 @@ export function useComposerCommandMenu({
   environments = EMPTY_ENVIRONMENTS,
   linkedEnvironments = NO_LINKED_ENVIRONMENTS,
   currentThreadId = null,
+  projectId = null,
   projectCwd,
   pullRequestProjectId = null,
   pullRequestRepository = null,
@@ -310,6 +329,8 @@ export function useComposerCommandMenu({
   /** The machines `environmentId` links to, by name, whose threads the picker also offers. */
   readonly linkedEnvironments?: ReadonlyMap<EnvironmentId, string>;
   readonly currentThreadId?: ThreadId | null;
+  /** The thread's project, for plugin suggestions in a draft the server does not know yet. */
+  readonly projectId?: ProjectId | null;
   readonly projectCwd: string | null;
   readonly pullRequestProjectId?: ProjectId | null;
   readonly pullRequestRepository?: string | null;
@@ -400,7 +421,18 @@ export function useComposerCommandMenu({
     query: trigger?.kind === "pull-request" ? trigger.query : null,
   });
 
-  const items = ((): ComposerCommandItem[] => {
+  const pluginTrigger =
+    trigger?.kind === "path" ? "@" : trigger?.kind === "pull-request" ? "#" : null;
+  const plugin = usePluginCompletions({
+    environmentId,
+    threadId: currentThreadId,
+    projectId,
+    trigger: pluginTrigger,
+    query: pluginTrigger === null ? "" : (trigger?.query ?? ""),
+  });
+  const pluginNarrowed = plugin.completions?.narrowed === true;
+
+  const builtInItems = ((): ComposerCommandItem[] => {
     if (!trigger) return [];
 
     if (trigger.kind === "pull-request") {
@@ -604,6 +636,10 @@ export function useComposerCommandMenu({
 
     return [];
   })();
+  const items =
+    pluginTrigger === null
+      ? builtInItems
+      : withPluginCompletions(builtInItems, plugin.completions, pluginMenuItem);
 
   const insertSkillText = useStableCallback(
     (input: {
@@ -838,10 +874,14 @@ export function useComposerCommandMenu({
     trigger,
     items,
     skills,
-    isLoading:
-      trigger?.kind === "pull-request" ? pullRequestSearch.isPending : pathSearch.isPending,
-    error:
-      trigger?.kind === "pull-request"
+    isLoading: pluginNarrowed
+      ? plugin.isPending
+      : trigger?.kind === "pull-request"
+        ? pullRequestSearch.isPending
+        : pathSearch.isPending,
+    error: pluginNarrowed
+      ? null
+      : trigger?.kind === "pull-request"
         ? pullRequestProjectId === null || pullRequestRepository === null
           ? gt`Pull requests are unavailable for this project.`
           : pullRequestSearch.error

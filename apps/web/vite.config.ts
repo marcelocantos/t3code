@@ -491,6 +491,8 @@ export default defineConfig(({ command, mode }) => {
       port,
       strictPort: true,
       allowedHosts,
+      // Proxied APIs validate preflights, including opaque-origin plugin frames.
+      cors: { preflightContinue: true },
       // Warm the module graph before first request to avoid serial import transforms over tailnet.
       // Bundled dev ignores this; warmBundledDevPlugin handles it there.
       warmup: {
@@ -509,7 +511,9 @@ export default defineConfig(({ command, mode }) => {
                   // Keep the client's Host: OAuth metadata, cookie Origin checks and DPoP proofs
                   // all compare against the URL the client used.
                   changeOrigin: false,
-                  ...(prefix === "/ws" || prefix === "/api" ? { ws: true } : {}),
+                  ...(prefix === "/ws" || prefix === "/api" || prefix === "/api/plugin-panels"
+                    ? { ws: true }
+                    : {}),
                 },
               ]),
             ),

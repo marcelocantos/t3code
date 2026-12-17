@@ -134,6 +134,11 @@ import * as PreviewAutomationBroker from "./mcp/PreviewAutomationBroker.ts";
 import * as DeviceService from "./device/DeviceService.ts";
 import * as DeviceHubProxy from "./device/DeviceHubProxy.ts";
 import * as PreviewManager from "./preview/Manager.ts";
+import * as PluginGateway from "./plugins/PluginGateway.ts";
+import * as PluginGatewayHttp from "./plugins/PluginGatewayHttp.ts";
+import * as PanelPlugins from "./plugins/PanelPlugins.ts";
+import * as PluginDiscovery from "./plugins/PluginDiscovery.ts";
+import * as PluginThreadGrants from "./plugins/PluginThreadGrants.ts";
 import * as PortScanner from "./preview/PortScanner.ts";
 import * as PreviewTunnel from "./preview/PreviewTunnel.ts";
 import * as ServerBrowser from "./preview/ServerBrowser.ts";
@@ -860,6 +865,11 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
       );
     }),
   ),
+  PanelPlugins.layer.pipe(
+    Layer.provide(PluginThreadGrants.layer),
+    Layer.provideMerge(PluginDiscovery.layer),
+    Layer.provideMerge(PluginGateway.layer),
+  ),
 ).pipe(
   Layer.provideMerge(layerOrchestrationApplication),
   // One hub, which the feeders above and the workflow store inside the runtime publish to.
@@ -874,7 +884,10 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   Layer.provideMerge(SecretResolver.layer),
   // Above the settings it writes when a theme is applied.
   Layer.provideMerge(Layer.merge(EnvironmentTheme.layer, HomeWidgets.layer)),
-  Layer.provideMerge(layerServerSettings),
+  // PluginDiscovery is nested so this pipe stays within Effect's 20-argument limit. It is the same
+  // layer PanelPlugins already builds, so the session manager reads the instance the scanner updates.
+  (layer) =>
+    layer.pipe(Layer.provideMerge(layerServerSettings), Layer.provideMerge(PluginDiscovery.layer)),
   Layer.provideMerge(layerSourceControlProviderRegistry),
   Layer.provideMerge(layerGit),
   Layer.provideMerge(layerVcs),
@@ -1003,6 +1016,7 @@ const layerMakeRoutes = Layer.mergeAll(
     GuestHttp.layer,
     LinkThreadHttp.layer,
     DeviceHubProxy.layer,
+    PluginGatewayHttp.layer,
     ServerBrowserStream.routeLayer,
     PreviewTunnel.routeLayer,
     ServerHttp.layerStaticAndDevRoute,

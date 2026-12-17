@@ -151,6 +151,7 @@ import {
   type ThreadUnavailableReason,
 } from "./thread-route-hydration";
 import { ThreadHeader } from "./ThreadHeader";
+import { ThreadPluginPanels, useThreadHasPluginPanels } from "./ThreadPluginPanels";
 import { resumeThread } from "@t3tools/client-runtime/state/resume-thread";
 import {
   useAndroidWorkspaceBack,
@@ -886,6 +887,10 @@ function ThreadRouteContent(
   // The chosen mode survives thread switches; "route" only applies while the route
   // supplies an inspector, which is also the default whenever it does.
   const [chosenInspectorMode, setChosenInspectorMode] = useState<ThreadInspectorMode | null>(null);
+  const pluginThreadRef = selectedThread
+    ? scopeThreadRef(selectedThread.environmentId, selectedThread.id)
+    : null;
+  const hasPluginPanels = useThreadHasPluginPanels(pluginThreadRef);
   const previewTarget = props.inspectorPresentation ? undefined : params.inspector;
   const inspectorMode = (() => {
     if (previewTarget) return "preview";
@@ -1002,6 +1007,11 @@ function ThreadRouteContent(
       return true;
     },
   );
+  const handleOpenPluginsInspector = () => {
+    navigation.setParams({ inspector: undefined });
+    setChosenInspectorMode("plugins");
+    showInspector();
+  };
   const handleSelectInspectorFile = (path: string) => {
     if (selectedThread === null) {
       return;
@@ -1046,6 +1056,15 @@ function ThreadRouteContent(
         )}
       </InspectorSheetContext.Consumer>
     ) : null;
+  const renderPluginsInspector = () =>
+    pluginThreadRef ? (
+      <ScreenScrollView>
+        <ThreadPluginPanels
+          key={scopedThreadKey(pluginThreadRef.environmentId, pluginThreadRef.threadId)}
+          threadRef={pluginThreadRef}
+        />
+      </ScreenScrollView>
+    ) : null;
   const renderPreviewInspector = () =>
     previewTarget ? (
       <ThreadInspectorPreviewWhileVisible
@@ -1089,6 +1108,7 @@ function ThreadRouteContent(
             { key: "files", render: renderFilesInspector, prewarm: true },
             { key: "git", render: renderGitInspector, prewarm: true },
             { key: "agents", render: renderAgentsInspector },
+            { key: "plugins", render: renderPluginsInspector },
             ...(props.renderInspector ? [{ key: "route", render: props.renderInspector }] : []),
           ],
         };
@@ -1636,6 +1656,7 @@ function ThreadRouteContent(
               cwd={requiresWorktreePath ? selectedThreadWorktreePath : selectedThreadCwd}
               inspectorMode={inspectorMode}
               onOpenFilesInspector={handleOpenFilesInspector}
+              onOpenPluginsInspector={hasPluginPanels ? handleOpenPluginsInspector : undefined}
               onReturnToThread={props.onReturnToThread}
             />
           )

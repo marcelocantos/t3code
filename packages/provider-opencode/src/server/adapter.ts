@@ -370,6 +370,7 @@ interface ActiveOpenCodeTurn {
   readonly modelSelection: ModelSelection;
   readonly runtimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy;
   readonly agentFeedback: AgentFeedbackMode;
+  readonly pluginInstructions: ProviderAdapter.ProviderAdapterTurnInput["pluginInstructions"];
   readonly providerTurnId: OrchestrationV2ProviderTurn["id"];
   readonly providerThreadId: OrchestrationV2ProviderTurn["providerThreadId"];
   readonly runOrdinal: number;
@@ -2754,6 +2755,7 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
             modelSelection: state.appThread.modelSelection,
             runtimePolicy: state.parentSubagent.parentTurn.runtimePolicy,
             agentFeedback: state.parentSubagent.parentTurn.agentFeedback,
+            pluginInstructions: state.parentSubagent.parentTurn.pluginInstructions,
             providerTurnId,
             providerThreadId: providerTurn.providerThreadId,
             runOrdinal: state.parentSubagent.parentTurn.runOrdinal,
@@ -3767,6 +3769,9 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
                 model: turn.modelSelection.model,
                 agentFeedback: hasT3Mcp ? turn.agentFeedback : "off",
                 runtimePolicy: turn.runtimePolicy,
+                ...(turn.pluginInstructions === undefined
+                  ? {}
+                  : { pluginInstructions: turn.pluginInstructions }),
               }),
             ]
               .filter(Boolean)
@@ -4693,6 +4698,7 @@ export const makeOpenCodeAdapter = Effect.fn("makeOpenCodeAdapter")(function* (
                 modelSelection: turnInput.modelSelection,
                 runtimePolicy: turnInput.runtimePolicy,
                 agentFeedback: turnInput.agentFeedback ?? "off",
+                pluginInstructions: turnInput.pluginInstructions,
                 providerTurnId,
                 providerThreadId: turnInput.providerThread.id,
                 runOrdinal: turnInput.runOrdinal,

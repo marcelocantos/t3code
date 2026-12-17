@@ -6,6 +6,7 @@ import { defaultInclude, defineConfig } from "vite-plus";
 import { Rolldown } from "vite-plus/pack";
 
 import { isDesktopRuntimeExternalDependency } from "../../scripts/lib/desktop-external-packages.ts";
+import { parsePluginBuildMode } from "../../scripts/lib/plugin-build-mode.ts";
 import { loadRepoEnv } from "../../scripts/lib/public-config.ts";
 
 const repoEnv = loadRepoEnv();
@@ -30,6 +31,7 @@ const connectConfig: DesktopBridge["connectConfig"] =
     ? { clerkPublishableKey, clerkJwtTemplate, relayUrl }
     : null;
 const publicConfigDefine = {
+  __T3CODE_PLUGIN_BUILD__: JSON.stringify(parsePluginBuildMode(process.env.T3CODE_PLUGIN_BUILD)),
   __T3CODE_BUILD_CLERK_PUBLISHABLE_KEY__: JSON.stringify(clerkPublishableKey ?? ""),
   __T3CODE_BUILD_CONNECT_CONFIG__: JSON.stringify(connectConfig),
 };

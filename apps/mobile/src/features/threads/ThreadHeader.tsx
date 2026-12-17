@@ -53,6 +53,8 @@ export function ThreadHeader(props: {
   readonly cwd: string | null;
   readonly inspectorMode: ThreadInspectorMode | null;
   readonly onOpenFilesInspector: () => void;
+  /** Absent while no plugin offers this thread a panel. */
+  readonly onOpenPluginsInspector?: () => void;
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -126,7 +128,19 @@ export function ThreadHeader(props: {
   const canOperate = useEnvironmentScope(environmentId, AuthOrchestrationOperateScope);
   const openInEditor = useAtomCommand(shellEnvironment.openInEditor, { reportFailure: false });
   const filesVisible = props.inspectorMode === "files" && panes.auxiliaryPaneVisible;
-  const actions: AppBarAction[] = [];
+  const pluginsVisible = props.inspectorMode === "plugins" && panes.auxiliaryPaneVisible;
+  const pluginsAction: AppBarAction[] = props.onOpenPluginsInspector
+    ? [
+        {
+          accessibilityLabel: pluginsVisible ? gt`Close plugins` : gt`Open plugins`,
+          icon: "square.grid.2x2",
+          selected: pluginsVisible,
+          separateBackground: false,
+          onPress: pluginsVisible ? toggleAuxiliaryPane : props.onOpenPluginsInspector,
+        },
+      ]
+    : [];
+  const actions: AppBarAction[] = [...pluginsAction];
   if (props.hasThreadCwd) {
     actions.push({
       accessibilityLabel: filesVisible ? gt`Close files` : gt`Open files`,

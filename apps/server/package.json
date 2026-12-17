@@ -1,6 +1,6 @@
 {
   "name": "t3",
-  "version": "0.1.16",
+  "version": "0.11.0",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -31,7 +31,8 @@
     "record:kiro-replay": "node scripts/record-kiro-acp-replay-fixture.ts",
     "record:muse-replay": "node scripts/record-muse-msp-replay-fixture.ts",
     "generate": "graphqlgen",
-    "generate:expo-schema": "node scripts/fetch-expo-schema.ts"
+    "generate:expo-schema": "node scripts/fetch-expo-schema.ts",
+    "plugin:spa-demo": "node scripts/plugin-spa-demo.mjs"
   },
   "dependencies": {
     "@anthropic-ai/claude-agent-sdk": "^0.3.321",
@@ -82,6 +83,7 @@
     "tldts": "catalog:",
     "transcribe-cpp": "0.6.0",
     "undici": "catalog:",
+    "ws": "^8.22.0",
     "yaml": "catalog:",
     "yauzl": "^3.4.0",
     "zod": "^4.6.5"
@@ -104,6 +106,7 @@
     "@t3tools/web": "workspace:*",
     "@types/node": "catalog:",
     "@types/proper-lockfile": "^4.1.4",
+    "@types/ws": "^8.18.2",
     "@types/yauzl": "^3.4.0",
     "effect-acp": "workspace:*",
     "effect-codex-app-server": "workspace:*",

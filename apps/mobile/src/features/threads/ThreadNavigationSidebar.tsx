@@ -1,4 +1,5 @@
 import { createListedThreadGroupsCache } from "@t3tools/client-runtime/state/thread-groups";
+import { EnvironmentPluginPanels } from "../plugins/EnvironmentPluginPanels";
 import { useGT, useMessages } from "gt-react-native";
 import { useActiveNewTask } from "../../state/active-new-task";
 import { ThreadUndoNotice } from "../home/ThreadUndoNotice";
@@ -234,6 +235,16 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
           )
         ? [options.selectedEnvironmentId]
         : [];
+  // A thread's own panels open from its header; the sidebar keeps the environment-wide ones.
+  const pluginFooter = props.visible ? (
+    <EnvironmentPluginPanels
+      environmentIds={searchEnvironmentIds}
+      threads={threads}
+      projects={projects}
+      onSelectThread={props.onSelectThread}
+      onNewThreadInProject={props.onNewThreadInProject}
+    />
+  ) : null;
   const projectScopes = useMemo(
     () =>
       buildHomeProjectScopes(
@@ -872,6 +883,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
                 showsVerticalScrollIndicator={false}
                 style={styles.threadList}
                 ListEmptyComponent={listEmpty}
+                ListFooterComponent={pluginFooter}
               />
             </GestureDetector>
           </SwipeableScrollGateProvider>
@@ -935,6 +947,7 @@ function ThreadNavigationSidebarPane(props: ThreadNavigationSidebarProps) {
                 showsVerticalScrollIndicator={false}
                 style={styles.threadList}
                 ListEmptyComponent={listEmpty}
+                ListFooterComponent={pluginFooter}
               />
             </GestureDetector>
           </SwipeableScrollGateProvider>

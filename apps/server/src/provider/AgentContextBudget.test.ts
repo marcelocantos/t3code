@@ -47,6 +47,10 @@ import * as RuntimeLayer from "../orchestration-v2/runtimeLayer.ts";
 import * as ThreadIssueService from "../orchestration-v2/ThreadIssueService.ts";
 import * as ThreadSearch from "../orchestration-v2/ThreadSearch.ts";
 import * as ThreadViewers from "../orchestration-v2/ThreadViewers.ts";
+import * as PanelPlugins from "../plugins/PanelPlugins.ts";
+import * as PluginDiscovery from "../plugins/PluginDiscovery.ts";
+import * as PluginGateway from "../plugins/PluginGateway.ts";
+import * as PluginThreadGrants from "../plugins/PluginThreadGrants.ts";
 import * as PeerForwarding from "../peer/PeerForwarding.ts";
 import * as PeerLinkRequests from "../peer/PeerLinkRequests.ts";
 import * as PeerLinks from "../peer/PeerLinks.ts";
@@ -305,6 +309,13 @@ const layerPeersAndHandoff = Layer.mergeAll(
 
 const layerAdvertisedTools = McpHttpServer.layerTools.pipe(
   Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+  Layer.provide(
+    PanelPlugins.layer.pipe(
+      Layer.provide(
+        Layer.mergeAll(PluginDiscovery.layer, PluginGateway.layer, PluginThreadGrants.layer),
+      ),
+    ),
+  ),
   Layer.provide(layerPeersAndHandoff),
 );
 

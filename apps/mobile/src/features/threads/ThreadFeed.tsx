@@ -20,7 +20,11 @@ import { ListSection } from "../../components/ui/ListSection";
 import { collectMobileAssistantTextSelectors } from "../../lib/assistantCitationSelection";
 import { Button } from "../../components/ui/Button";
 import * as Dialog from "../../components/ui/Dialog";
-import { ASSISTANT_CITATION_MAX_TEXT_LENGTH, type AssistantCitation } from "@t3tools/contracts";
+import {
+  ASSISTANT_CITATION_MAX_TEXT_LENGTH,
+  isPluginReferenceUrl,
+  type AssistantCitation,
+} from "@t3tools/contracts";
 import { useOpenPullRequest } from "../../native/useOpenPullRequest";
 import { useWorkspaceSettledContentWidth } from "../layout/workspace-content-width";
 import { useVisibleSecondClock } from "./use-visible-second-clock";
@@ -95,6 +99,7 @@ import {
   type EnvironmentId,
   isThreadMoveMessage,
   MessageId,
+  type PluginLink,
   type OrchestrationV2ProjectedTurnItem,
   type RunId,
   type ScheduledTaskId,
@@ -235,6 +240,7 @@ import {
   type NativeMarkdownTextStyle,
   type SelectableMarkdownSkill,
 } from "../../native/SelectableMarkdownText";
+import { PluginLinkCardSheet, usePluginLinkTakeover } from "../plugins/PluginLinkCard";
 
 import { AppText as Text } from "../../components/ui/AppText";
 import { Toast } from "../../components/ui/Toast";
@@ -3672,6 +3678,11 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
   const { copiedRowId, expandedWorkGroups, expandedWorkRows, expandedTurnIds, revealedMessageId } =
     interactionState;
   const markdownLinkRequest = useRef<AbortController | null>(null);
+  const pluginLinkTakeover = usePluginLinkTakeover(props.environmentId, props.workspaceRoot);
+  const [pluginLinkCard, setPluginLinkCard] = useState<{
+    readonly link: PluginLink;
+    readonly url: string;
+  } | null>(null);
   const onInlinePlaybackStart = () => {
     markdownLinkRequest.current?.abort();
   };
@@ -3950,7 +3961,27 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
     imageEmbed = false,
     reply?: MarkdownLinkReply,
     withGallery?: (source: FilePreviewSource) => FilePreviewSource,
+    skipPluginCard = false,
   ) => {
+    const claim = imageEmbed || skipPluginCard ? undefined : pluginLinkTakeover.match(href);
+    if (claim) {
+      const open = () => {
+        const target = pluginLinkTakeover.hrefFor(claim.link, claim.url);
+        // A file link the plugin did not rewrite opens as the file it was.
+        onMarkdownLinkPress(target === claim.url ? href : target, false, reply, undefined, true);
+      };
+      // Touch has no hover, so a plugin link shows its card first unless the plugin says `open`.
+      // A plugin's own reference (`bullseye://…`) has nowhere to open, so it always shows the card.
+      const reference = isPluginReferenceUrl(claim.url);
+      if (claim.link.click === "activate" && !reference)
+        void pluginLinkTakeover.activate(claim.link, claim.url).then((handled) => {
+          if (!handled) open();
+        });
+      else if ((reference || claim.link.click !== "open") && claim.link.card !== false)
+        setPluginLinkCard(claim);
+      else open();
+      return;
+    }
     markdownLinkRequest.current?.abort();
     const request = new AbortController();
     markdownLinkRequest.current = request;
@@ -4098,7 +4129,12 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
         standalone,
       ),
     onLinkPress: (href, reply) => onMarkdownLinkPress(href, false, reply),
-    linkCustomization: enrichedThreadLinkCustomization,
+    linkCustomization: (href) => {
+      const thread = enrichedThreadLinkCustomization(href);
+      if (thread) return thread;
+      const label = pluginLinkTakeover.textFor(href);
+      return label === undefined ? undefined : { label };
+    },
     onImagePress: (href, withGallery) => onMarkdownLinkPress(href, true, undefined, withGallery),
     resolveImageSource,
     windowsDrivePaths,
@@ -5547,6 +5583,24 @@ export const ThreadFeed = memo(function ThreadFeed(props: ThreadFeedProps) {
           >
             <Toast message={toast.message} singleLine />
           </View>
+        ) : null}
+        {pluginLinkCard ? (
+          <PluginLinkCardSheet
+            environmentId={props.environmentId}
+            link={pluginLinkCard.link}
+            url={pluginLinkCard.url}
+            onClose={() => setPluginLinkCard(null)}
+            onOpenLink={() => {
+              setPluginLinkCard(null);
+              onMarkdownLinkPress(
+                pluginLinkTakeover.hrefFor(pluginLinkCard.link, pluginLinkCard.url),
+                false,
+                undefined,
+                undefined,
+                true,
+              );
+            }}
+          />
         ) : null}
       </View>
     </PresentationSource>

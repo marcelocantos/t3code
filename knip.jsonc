@@ -36,6 +36,10 @@
         "knip-schemas.ts",
         "linux-after-pack.ts",
         "mobile-behavior/fake-fx.ts",
+        // The maintainer runs these fork scripts by path; see panel-plugins.md and upstream-merges.md.
+        "install-upgrade-build.ts",
+        "release-plugin-desktop.ts",
+        "upstream-merge-report.ts",
         "mobile-behavior/run.ts",
         "mobile-native-client.ts",
         // e2e loads its config and the scenarios by path, and starts the app script.

@@ -23,6 +23,8 @@ import { OpenInPicker } from "./OpenInPicker";
 import { ThreadDetailsMachineLoad } from "./ThreadDetailsMachineLoad";
 import { ThreadAutomationsPanel } from "./ThreadAutomationsPanel";
 import { ThreadRelationshipsPanel } from "./ThreadRelationshipsControl";
+import { ThreadPluginPanels, useThreadPluginPanels } from "./ThreadPluginPanels";
+import { ThreadPluginPosting } from "./ThreadPluginPosting";
 import { ThreadRepositorySections } from "./ThreadRepositorySections";
 import { ThreadServersPanel } from "./ThreadServersPanel";
 import {
@@ -34,6 +36,8 @@ import { ThreadDetailsTasks } from "./ThreadDetailsTasks";
 import type { TaskListPlan } from "../../session-logic";
 import { ThreadDetailsItemsMenuItems } from "./ThreadDetailsItemsMenu";
 import {
+  applyReplacedThreadDetailsItems,
+  replacedThreadDetailsItems,
   resolveThreadDetailsOrder,
   resolveThreadDetailsVisibility,
   THREAD_DETAILS_ITEMS,
@@ -112,12 +116,20 @@ const scratchWorkspaceRootAtomFamily = Atom.family((environmentId: EnvironmentId
 );
 
 export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
-  const visible = useClientSettings(resolveThreadDetailsVisibility);
   const order = useClientSettings(resolveThreadDetailsOrder);
+  const chosen = useClientSettings(resolveThreadDetailsVisibility);
+  const keepReplaced = useClientSettings((settings) => settings.threadDetailsKeepReplaced);
+  const pluginPanels = useThreadPluginPanels(
+    props.environmentId,
+    props.threadId,
+    props.draftId === undefined,
+  );
+  const replaced = replacedThreadDetailsItems(pluginPanels.snapshots);
+  const fullVisible = applyReplacedThreadDetailsItems(chosen, replaced, keepReplaced);
   const [menuPosition, setMenuPosition] = useState<{ x: number; y: number } | null>(null);
   const t3File = useT3ProjectFileState(
     props.environmentId,
-    props.activeProjectScripts && visible.scripts ? props.gitCwd : null,
+    props.activeProjectScripts && chosen.scripts ? props.gitCwd : null,
   );
   const activeThreadRef = { environmentId: props.environmentId, threadId: props.threadId };
   const project = useProject(scopeProjectRef(props.environmentId, props.projectId));
@@ -175,7 +187,7 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
       threadRef={{ environmentId: props.environmentId, threadId: props.threadId }}
       anchor={props.anchor}
       handle={props.handle}
-      contentKey={`${order.join()}:${THREAD_DETAILS_ITEMS.filter((item) => visible[item.id])
+      contentKey={`${order.join()}:${THREAD_DETAILS_ITEMS.filter((item) => fullVisible[item.id])
         .map((item) => item.id)
         .join()}`}
       onContextMenu={(event) => {
@@ -198,6 +210,8 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
       }}
     >
       {(density) => {
+        // Plugin panels only render at full density, so only then do they replace built-in items.
+        const visible = density === "full" ? fullVisible : chosen;
         // Section flags follow the rows that will render, so no empty section steals the divider rule.
         const show = {
           environment: density === "full" && visible.environment,
@@ -351,6 +365,20 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
           <>
             <div className="group/details-items">
               <ThreadDetailsBlocks order={order} blocks={blocks} density={density} />
+              {density === "full" && !props.draftId ? (
+                <ThreadPluginPanels
+                  environmentId={props.environmentId}
+                  threadId={props.threadId}
+                  {...pluginPanels}
+                />
+              ) : null}
+
+              {density === "full" && !props.draftId ? (
+                <ThreadPluginPosting
+                  environmentId={props.environmentId}
+                  threadId={props.threadId}
+                />
+              ) : null}
 
               {/* Shown only when no section above has content, so an emptied card can be refilled. */}
               <div className="p-2 group-has-[[data-thread-details-block]:not(:empty)]/details-items:hidden">
@@ -388,7 +416,7 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
                 align="start"
                 side="bottom"
               >
-                <ThreadDetailsItemsMenuItems />
+                <ThreadDetailsItemsMenuItems replaced={replaced} />
               </MenuPopup>
             </Menu>
           </>

@@ -1,4 +1,8 @@
-import { isLocalEditorFileUrl, LOCAL_FILE_LINK_SCHEMES } from "@t3tools/contracts";
+import {
+  isLocalEditorFileUrl,
+  isPluginReferenceUrl,
+  LOCAL_FILE_LINK_SCHEMES,
+} from "@t3tools/contracts";
 import type { Root } from "hast";
 import { defaultSchema, sanitize, type Schema } from "hast-util-sanitize";
 
@@ -182,6 +186,24 @@ function normalizeHrefScheme(href: string): string {
   });
 }
 
+/**
+ * Carries a link in a scheme a plugin may own (`bullseye://…`) through the sanitizer, which allows only
+ * known schemes. The renderer unwraps it and shows it only when a connected plugin claims it.
+ */
+const PLUGIN_REFERENCE_PROTOCOL = "t3-plugin-ref";
+const PLUGIN_REFERENCE_PREFIX = `${PLUGIN_REFERENCE_PROTOCOL}:`;
+
+/** The plugin reference a carried href holds, or null for any other href. */
+export function parsePluginReferenceHref(href: string): string | null {
+  if (!href.startsWith(PLUGIN_REFERENCE_PREFIX)) return null;
+  try {
+    const url = decodeURIComponent(href.slice(PLUGIN_REFERENCE_PREFIX.length));
+    return isPluginReferenceUrl(url) ? url : null;
+  } catch {
+    return null;
+  }
+}
+
 function normalizeLocalFileHref(href: string): string {
   if (/^sandbox:/i.test(href)) {
     return parseMarkdownSandboxFileLink(href) ? href.replace(/^sandbox:/i, "sandbox:") : "";
@@ -199,12 +221,14 @@ function normalizeLocalFileHref(href: string): string {
     return slashed !== href && !/\\|%5c/i.test(file.path) ? slashed : `./${href}`;
   }
   try {
-    const url = new URL(href);
-    return isLocalEditorFileUrl(url) ? url.href : href;
+    if (isLocalEditorFileUrl(new URL(href))) return new URL(href).href;
   } catch {
     // Not an absolute URL; the sanitizer decides.
     return href;
   }
+  return isPluginReferenceUrl(href)
+    ? `${PLUGIN_REFERENCE_PREFIX}${encodeURIComponent(href)}`
+    : href;
 }
 
 export function rehypeNormalizeLocalFileLinks() {
@@ -255,6 +279,7 @@ export const CHAT_MARKDOWN_SANITIZE_SCHEMA = {
       "sandbox",
       "t3-citation",
       "t3-context",
+      PLUGIN_REFERENCE_PROTOCOL,
       THREAD_LINK_PROTOCOL,
       // Scheme only: the renderer's URL transform checks the rest of the link shape.
       ...LOCAL_FILE_LINK_SCHEMES,

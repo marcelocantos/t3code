@@ -268,6 +268,10 @@ import {
 } from "./attachmentStore.ts";
 import { parseBase64DataUrl } from "./imageMime.ts";
 import { deletePendingAttachment, issueAttachmentUploadUrl } from "./assets/AttachmentUpload.ts";
+import { deriveAuthClientMetadata } from "./auth/utils.ts";
+import { isLocalLoopbackHost } from "@t3tools/shared/hostClassification";
+import * as PanelPlugins from "./plugins/PanelPlugins.ts";
+import * as PluginDiscovery from "./plugins/PluginDiscovery.ts";
 import * as PortScanner from "./preview/PortScanner.ts";
 import * as WorkspaceEntries from "./workspace/WorkspaceEntries.ts";
 import * as WorkspaceFolders from "./workspace/WorkspaceFolders.ts";
@@ -1286,7 +1290,26 @@ const TERMINAL_WS_RPC_TAGS = [
 ] as const;
 export const TerminalWsRpcGroup = pickServerWsRpcGroup(TERMINAL_WS_RPC_TAGS);
 
+const PLUGIN_WS_RPC_TAGS = [
+  WS_METHODS.subscribePluginPanels,
+  WS_METHODS.subscribeEnvironmentPluginPanels,
+  WS_METHODS.pluginPanelsAct,
+  WS_METHODS.pluginPanelsSurface,
+  WS_METHODS.subscribePluginLinks,
+  WS_METHODS.subscribePluginCompletions,
+  WS_METHODS.pluginCompletionsComplete,
+  WS_METHODS.pluginLinksResolve,
+  WS_METHODS.pluginLinksActivate,
+  WS_METHODS.pluginLinksCard,
+  WS_METHODS.subscribePluginDiscovery,
+  WS_METHODS.pluginDiscoveryAct,
+  WS_METHODS.subscribePluginThreadPosters,
+  WS_METHODS.pluginThreadPostersSet,
+] as const;
+const PluginWsRpcGroup = pickServerWsRpcGroup(PLUGIN_WS_RPC_TAGS);
+
 const EXTRACTED_WS_RPC_TAGS = new Set<string>([
+  ...PLUGIN_WS_RPC_TAGS,
   ...SERVER_CONFIG_WS_RPC_TAGS,
   ...SERVER_LIFECYCLE_TELEMETRY_WS_RPC_TAGS,
   ...AUTH_ACCESS_WS_RPC_TAGS,
@@ -1296,6 +1319,7 @@ const EXTRACTED_WS_RPC_TAGS = new Set<string>([
   ...TERMINAL_WS_RPC_TAGS,
 ]);
 type ExtractedWsRpcTag =
+  | (typeof PLUGIN_WS_RPC_TAGS)[number]
   | (typeof SERVER_CONFIG_WS_RPC_TAGS)[number]
   | (typeof SERVER_LIFECYCLE_TELEMETRY_WS_RPC_TAGS)[number]
   | (typeof AUTH_ACCESS_WS_RPC_TAGS)[number]
@@ -3318,6 +3342,42 @@ export const layerTerminalWsRpc = TerminalWsRpcGroup.toLayer(
   }),
 );
 
+const layerPluginWsRpc = (connection: WsConnectionContext) =>
+  PluginWsRpcGroup.toLayer(
+    Effect.gen(function* () {
+      const { session: currentSession, loopbackPeer } = connection;
+      const panelPlugins = yield* PanelPlugins.PanelPlugins;
+      const pluginDiscovery = yield* PluginDiscovery.PluginDiscovery;
+      return PluginWsRpcGroup.of({
+        [WS_METHODS.subscribePluginPanels]: (input) =>
+          panelPlugins.subscribe(input, {
+            allowWeb: currentSession.scopes.includes(AuthOrchestrationOperateScope),
+          }),
+        [WS_METHODS.subscribeEnvironmentPluginPanels]: (input) =>
+          panelPlugins.subscribeEnvironment(input, {
+            allowWeb: currentSession.scopes.includes(AuthOrchestrationOperateScope),
+          }),
+        [WS_METHODS.pluginPanelsAct]: (input) => panelPlugins.act(input),
+        [WS_METHODS.pluginPanelsSurface]: (input) => panelPlugins.surface(input),
+        [WS_METHODS.subscribePluginLinks]: () => panelPlugins.subscribeLinks(),
+        [WS_METHODS.subscribePluginCompletions]: () => panelPlugins.subscribeCompletions(),
+        [WS_METHODS.pluginCompletionsComplete]: (input) => panelPlugins.complete(input),
+        [WS_METHODS.pluginLinksResolve]: (input) => panelPlugins.linkResolve(input),
+        [WS_METHODS.pluginLinksActivate]: (input) =>
+          panelPlugins.linkActivate(input, { loopbackPeer }),
+        [WS_METHODS.pluginLinksCard]: (input) =>
+          panelPlugins.linkCard(input, {
+            allowWeb: currentSession.scopes.includes(AuthOrchestrationOperateScope),
+          }),
+        [WS_METHODS.subscribePluginDiscovery]: () => pluginDiscovery.snapshots,
+        [WS_METHODS.pluginDiscoveryAct]: (input) => pluginDiscovery.act(input),
+        [WS_METHODS.subscribePluginThreadPosters]: (input) =>
+          panelPlugins.subscribeThreadPosters(input.threadId),
+        [WS_METHODS.pluginThreadPostersSet]: (input) => panelPlugins.setThreadPosting(input),
+      });
+    }),
+  );
+
 const layerWsRpc = (
   currentSession: EnvironmentAuth.AuthenticatedSession,
   clientAnalyticsProps: Readonly<Record<string, unknown>>,
@@ -4998,6 +5058,7 @@ export const WS_RPC_SERVER_OPTIONS = {
 } as const;
 
 export interface WsConnectionContext {
+  readonly loopbackPeer: boolean;
   readonly session: EnvironmentAuth.AuthenticatedSession;
   readonly clientAnalyticsProps: Readonly<Record<string, unknown>>;
   readonly settingsClient: ServerSettings.SettingsClient;
@@ -5076,6 +5137,7 @@ export const makeWsRoute = <E, R>(
         }),
       );
       const connection: WsConnectionContext = {
+        loopbackPeer: isLocalLoopbackHost(deriveAuthClientMetadata({ request }).ipAddress ?? ""),
         session,
         clientAnalyticsProps,
         settingsClient: readSettingsClient(url.value),
@@ -5154,7 +5216,7 @@ export const layer = Layer.unwrap(
       RpcServer.make(ServerWsRpcGroup, WS_RPC_SERVER_OPTIONS).pipe(
         Effect.provide(
           Layer.merge(
-            connection.middleware,
+            Layer.merge(connection.middleware, layerPluginWsRpc(connection)),
             Layer.unwrap(
               Effect.map(serverBrowser.profileReporter, (reportProfiles) =>
                 layerWsRpc(

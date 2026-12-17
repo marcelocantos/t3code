@@ -455,3 +455,13 @@ describe("restoreTrailingTokenSpace", () => {
     );
   });
 });
+
+describe("composerFileLinksToPlainText with plugin references", () => {
+  it("reads a plugin reference as its label and leaves other links alone", () => {
+    expect(
+      composerFileLinksToPlainText(
+        "See [🎯T5 \\[x\\]](bullseye://github.com/acme/repo#T5) and [site](https://example.com/a)",
+      ),
+    ).toBe("See 🎯T5 [x] and [site](https://example.com/a)");
+  });
+});

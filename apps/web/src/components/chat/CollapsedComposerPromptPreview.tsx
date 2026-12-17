@@ -92,6 +92,12 @@ function renderSegments(
             </ContextChipLabel>
           </ContextChip>
         );
+      case "plugin-reference":
+        return (
+          <ContextChip key={key} kind="neutral">
+            <ContextChipLabel>{segment.label}</ContextChipLabel>
+          </ContextChip>
+        );
       case "mention":
         return (
           <ContextChipShell

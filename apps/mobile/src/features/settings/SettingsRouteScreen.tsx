@@ -33,6 +33,8 @@ import { useSettingsEnvironmentMenu } from "./components/SettingsEnvironmentFilt
 import { useSettingsEnvironmentFilter } from "./settings-environment-filter";
 import { filterSettingsSections } from "./settings-search";
 import { usePaneRole } from "../../components/ui/Pane";
+import { useAtomValue } from "@effect/atom-react";
+import { pluginDecisionCountAtom } from "../plugins/pluginAtoms";
 import { useGT, useMessages } from "gt-react-native";
 import { openAccount } from "../layout/account-presentation";
 
@@ -227,6 +229,9 @@ function useSettingsIndexSections(): SettingsListSection[] {
   const gt = useGT();
   const { selectedTargets, projectGroups, selectedProjectKey } = useSettingsEnvironmentFilter();
   const noServerTargets = selectedTargets.length === 0;
+  const pluginDecisions = useAtomValue(
+    pluginDecisionCountAtom(selectedTargets.map((target) => target.environmentId).join(" ")),
+  );
   const selectedProject = projectGroups.find((group) => group.key === selectedProjectKey);
   const scopedProjectMembers =
     selectedProject?.members
@@ -269,6 +274,10 @@ function useSettingsIndexSections(): SettingsListSection[] {
         serverPage("SettingsProviderAccounts", "person.crop.circle", gt`Providers`),
         serverPage("SettingsThreads", "text.bubble", gt`Threads`),
         page("SettingsScheduledTasks", "clock", gt`Scheduled tasks`),
+        page("SettingsPlugins", "cube", gt`Plugins`, {
+          disabled: noServerTargets,
+          ...(pluginDecisions > 0 ? { value: gt`${{ count: pluginDecisions }} new` } : {}),
+        }),
       ],
     },
     {

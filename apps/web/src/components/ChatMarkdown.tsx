@@ -22,7 +22,7 @@ import {
   AuthOrchestrationOperateScope,
   SOURCE_CONTROL_MEDIA_ASSET,
 } from "@t3tools/contracts";
-import { chatMarkdownImageSource } from "@t3tools/shared/markdownHast";
+import { chatMarkdownImageSource, parsePluginReferenceHref } from "@t3tools/shared/markdownHast";
 import { useAtomValue } from "@effect/atom-react";
 import {
   COMPOSER_CONTEXT_CLIPBOARD_MIME,
@@ -72,6 +72,7 @@ import {
   markdownImageSourceFragment,
 } from "@t3tools/client-runtime/markdown-images";
 import { mediaUrlReference } from "@t3tools/client-runtime/media-reference";
+import { pluginLinkTarget } from "@t3tools/client-runtime/state/panelPlugins";
 import { mediaKindFromPath, mediaMimeTypeFromExtension } from "@t3tools/shared/mediaPreview";
 import { InlineAudioPreview } from "./files/InlineAudioPreview";
 import { HostImageUrlContext } from "./chat/hostImageUrl";
@@ -243,6 +244,12 @@ import {
   markdownImageCopy,
 } from "./chat/ChatMarkdownMedia";
 import { MarkdownExternalLinkContent } from "./chat/MarkdownExternalLink";
+import {
+  PluginFileLink,
+  PluginLinkHover,
+  PluginReferenceLink,
+  usePluginLinkTakeover,
+} from "./plugins/PluginLinkHover";
 import { MarkdownFileLink } from "./chat/MarkdownFileLink";
 import { canUseMarkdownFileShellActions } from "./chat/MarkdownFileLink.logic";
 import { handleMarkdownFragmentClick } from "./chat/markdownFragments";
@@ -474,6 +481,8 @@ function markdownUrlTransform(href: string) {
   if (isWindowsDrivePathHref(href)) return href;
   if (isLocalEditorFileHref(href)) return href;
   if (parseMarkdownSandboxFileLink(href)) return href;
+  // Kept for the anchor renderer, which shows a plugin's card or plain text; never navigable.
+  if (parsePluginReferenceHref(href)) return href;
   return rewriteMarkdownFileUriHref(href) ?? safeUrl(href);
 }
 
@@ -1281,7 +1290,8 @@ function useChatMarkdownState(
       fileLinkMeta.workspaceRelativePath ??
       (!canPreviewMedia && isHostPath(fileLinkMeta.filePath) ? fileLinkMeta.filePath : null);
 
-    return (
+    const pluginPath = pluginLinkTarget(fileLinkMeta.filePath, cwd);
+    const chip = (
       <MarkdownFileLink
         environmentId={environmentId}
         href={fileLinkMeta.targetPath}
@@ -1360,11 +1370,19 @@ function useChatMarkdownState(
         {linkLabel}
       </MarkdownFileLink>
     );
+    return pluginPath === undefined ? (
+      chip
+    ) : (
+      <PluginFileLink environmentId={environmentId} path={pluginPath} local={canUseShellActions}>
+        {chip}
+      </PluginFileLink>
+    );
   };
 
   const componentState = {
     agentDirectories,
     canOperateHost,
+    canUseShellActions,
     canOperatePreview,
     cwd,
     diffThemeName,
@@ -1603,12 +1621,13 @@ const CHAT_MARKDOWN_COMPONENTS = {
       />
     );
   },
-  a: function MarkdownAnchor({ node, href, children, title: _title, ...props }) {
+  a: function MarkdownAnchor({ node, href: writtenHref, children, title: _title, ...props }) {
     const m = useMessages();
     const gt = useGT();
     const {
       canOperateHost,
       canOperatePreview,
+      canUseShellActions,
       cwd,
       environmentId,
       homeDirectory,
@@ -1636,6 +1655,17 @@ const CHAT_MARKDOWN_COMPONENTS = {
       windowsDrivePaths,
     } = use(ChatMarkdownRendererContext);
     const text = use(ChatMarkdownTextContext);
+    // A plugin that claims a web link may send it elsewhere and name a bare URL. File links
+    // become chips below, which plugins claim by their resolved path instead.
+    const takeover = usePluginLinkTakeover(
+      environmentId,
+      writtenHref && /^https?:\/\//i.test(writtenHref) ? writtenHref : undefined,
+    );
+    const href = takeover?.href ?? writtenHref;
+    const takeoverText =
+      takeover?.text !== undefined && hastPlainTextDeep(node) === writtenHref
+        ? takeover.text
+        : undefined;
     const citation = href ? parseAssistantCitationHref(href) : null;
     const before = node?.position?.start.offset;
     const after = node?.position?.end.offset;
@@ -1686,6 +1716,18 @@ const CHAT_MARKDOWN_COMPONENTS = {
     // Prose is linked by its shape alone. On a host that cannot open drive paths, `C:\x` names a
     // file on another machine, so it stays text instead of a chip that opens nothing.
     if (windowsDrivePaths === false && "data-bare-drive-path" in props) return children;
+    const pluginReference = writtenHref ? parsePluginReferenceHref(writtenHref) : null;
+    if (pluginReference) {
+      return (
+        <PluginReferenceLink
+          environmentId={environmentId}
+          url={pluginReference}
+          local={canUseShellActions}
+        >
+          {children}
+        </PluginReferenceLink>
+      );
+    }
     const normalizedHref = href ? normalizeMarkdownLinkHrefKey(href) : "";
     const fileLinkMeta = normalizedHref
       ? (markdownFileLinkMetaByHref.get(normalizedHref) ??
@@ -1753,7 +1795,9 @@ const CHAT_MARKDOWN_COMPONENTS = {
               : undefined;
       const canOpenInPreview =
         canOperatePreview && Boolean(threadRef && isPreviewAvailableFor(threadRef.environmentId));
-      const linkChildren = <MarkdownLinkContext value>{children}</MarkdownLinkContext>;
+      const linkChildren = (
+        <MarkdownLinkContext value>{takeoverText ?? children}</MarkdownLinkContext>
+      );
       const link = (
         <a
           {...props}
@@ -1921,7 +1965,10 @@ const CHAT_MARKDOWN_COMPONENTS = {
           }}
         >
           {faviconHost && hasText && !isPullRequestAutolink ? (
-            <MarkdownExternalLinkContent host={faviconHost} plainText={plainHastText(node)}>
+            <MarkdownExternalLinkContent
+              host={faviconHost}
+              plainText={takeoverText ?? plainHastText(node)}
+            >
               {linkChildren}
             </MarkdownExternalLinkContent>
           ) : (
@@ -1979,7 +2026,16 @@ const CHAT_MARKDOWN_COMPONENTS = {
       if (issuePreviewTarget !== null) {
         return <IssueLinkPreview link={link} originalUrl={href} target={issuePreviewTarget} />;
       }
-      return <SharedTooltipTrigger render={link} label={href} />;
+      return (
+        <PluginLinkHover
+          environmentId={environmentId}
+          href={writtenHref ?? href}
+          link={link}
+          local={canUseShellActions}
+        >
+          <SharedTooltipTrigger render={link} label={href} />
+        </PluginLinkHover>
+      );
     }
 
     const label = nodeToPlainText(children);

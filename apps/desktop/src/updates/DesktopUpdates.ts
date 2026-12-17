@@ -42,6 +42,7 @@ import * as ElectronWindow from "../electron/ElectronWindow.ts";
 import { m, onLocaleChange } from "../i18n/messages.ts";
 import * as IpcChannels from "../ipc/channels.ts";
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
+import { isPluginBuild } from "../app/PluginBuild.ts";
 import * as DesktopSshEnvironment from "../ssh/DesktopSshEnvironment.ts";
 import * as DesktopUpdatePolicy from "./DesktopUpdatePolicy.ts";
 import {
@@ -369,7 +370,12 @@ function getAutoUpdateDisabledReason(args: {
   manualInstall: boolean;
   disabledByEnv: boolean;
   hasUpdateFeedConfig: boolean;
+  disabledByBuild?: boolean;
 }): string | null {
+  // First, so neither a managed feed nor a leftover app-update.yml can turn updates back on.
+  if (args.disabledByBuild) {
+    return "Automatic updates are disabled in this plugin-panels build.";
+  }
   if (args.policy.mode === "off") {
     return args.policy.message ?? "Updates are turned off on this machine.";
   }
@@ -525,6 +531,7 @@ export const make = Effect.gen(function* () {
         disabledByEnv: config.disableAutoUpdate,
         hasUpdateFeedConfig:
           Option.isSome(appUpdateYmlConfig) || mockUpdates || policy.feedUrl !== undefined,
+        disabledByBuild: isPluginBuild,
       }),
     );
   });
@@ -1480,7 +1487,9 @@ export const make = Effect.gen(function* () {
         }
       }
 
-      if (mockUpdates) {
+      if (isPluginBuild) {
+        // Never point electron-updater at any feed in this build.
+      } else if (mockUpdates) {
         yield* electronUpdater.setFeedURL({
           provider: "generic",
           url: `http://localhost:${config.mockUpdateServerPort}`,

@@ -36,6 +36,9 @@ vi.mock("../../state/use-composer-drafts", async () => {
   };
 });
 vi.mock("../../lib/uuid", () => ({ uuidv4: () => "context-id" }));
+vi.mock("../plugins/usePluginCompletions", () => ({
+  usePluginCompletions: () => ({ completions: null, isPending: false }),
+}));
 vi.mock("../../state/projects", () => ({ projectEnvironment: { readFile: vi.fn() } }));
 vi.mock("../../state/server", async () => {
   const { Atom: ReactivityAtom } = await import("effect/reactivity");

@@ -86,6 +86,24 @@ describe("RPC authorization scopes", () => {
     }
   });
 
+  it("lets readers see plugin offers and panels but reserves decisions and actions", () => {
+    for (const method of [
+      WS_METHODS.subscribePluginDiscovery,
+      WS_METHODS.subscribePluginPanels,
+      WS_METHODS.subscribeEnvironmentPluginPanels,
+      WS_METHODS.pluginPanelsSurface,
+      WS_METHODS.subscribePluginLinks,
+      WS_METHODS.pluginLinksCard,
+      WS_METHODS.pluginLinksResolve,
+    ]) {
+      expect(requiredScopeForRpcMethod(method)).toBe(AuthOrchestrationReadScope);
+    }
+    expect(requiredScopeForRpcMethod(WS_METHODS.pluginDiscoveryAct)).toBe(AuthSettingsWriteScope);
+    for (const method of [WS_METHODS.pluginPanelsAct, WS_METHODS.pluginLinksActivate]) {
+      expect(requiredScopeForRpcMethod(method)).toBe(AuthOrchestrationOperateScope);
+    }
+  });
+
   it("still lets readers load settings the way installed Swift clients ask", () => {
     expect(requiredScopeForRpcMethod("server.getSettings")).toBe(AuthOrchestrationReadScope);
   });
