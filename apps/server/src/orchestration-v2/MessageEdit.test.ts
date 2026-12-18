@@ -23,6 +23,7 @@ import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import { CodexProviderCapabilities } from "./Adapters/CodexAdapterSupport.ts";
+import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EffectWorker from "./EffectWorker.ts";
 import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
@@ -244,18 +245,19 @@ it.live.each([
         });
         const steer = yield* worker.drain().pipe(Effect.forkScoped);
         yield* Deferred.await(steerEntered);
-        // Until the adapter answers, the agent may hold red or nothing, so the note is whole.
+        // The edit waits for the call, then reaches the agent as one diff from red.
         yield* edit(blue, "first", steerId);
         yield* Deferred.succeed(finishAcceptance, undefined);
         yield* Fiber.join(steer);
         yield* worker.drain();
-        assert.deepEqual(deliveries, ["keep the session open", red, redToBlueInFull]);
+        assert.deepEqual(deliveries, ["keep the session open", red, redToBlue]);
         const steered = (yield* orchestrator.getThreadProjection(threadId)).messages.find(
           (message) => message.id === steerId,
         );
         assert.deepEqual(steered?.providerDelivery, {
           key: steered?.providerDelivery?.key ?? "",
           revisionId: steered?.editRevision?.id ?? null,
+          text: blue,
         });
         return;
       }
@@ -276,6 +278,7 @@ it.live.each([
         key: run?.activeAttemptId ?? "",
         attemptId: run?.activeAttemptId ?? undefined,
         revisionId: edited?.editRevision?.id ?? null,
+        text: edited?.text ?? "",
       });
       if (moment === "before the read" || moment === "during open") {
         assert.deepEqual(deliveries, [blue]);
@@ -285,11 +288,7 @@ it.live.each([
       } else {
         assert.deepEqual(
           deliveries,
-          moment === "two edits"
-            ? [red, redToBlue, blueToGreen]
-            : moment === "during acceptance"
-              ? [red, redToBlueInFull]
-              : [red, redToBlue],
+          moment === "two edits" ? [red, redToBlue, blueToGreen] : [red, redToBlue],
         );
       }
     }).pipe(
@@ -538,18 +537,14 @@ it.live.each([
       }
       assert.equal(notes.length, 1, "the edit must reach the agent");
       if (loss === "a crash after acceptance and before the receipt") {
-        // Nothing records whether the agent had the first text, so the note carries all of it.
-        assert.equal(notes[0]?.text, redToBlueInFull);
+        // The stored provider turn proves the agent had red, so the note is a diff.
+        assert.equal(notes[0]?.text, redToBlue);
         return;
       }
       yield* worker.drain();
       assert.deepEqual(
         deliveries,
-        steering
-          ? ["keep the session open", red, redToBlueInFull]
-          : loss === "a receipt from an attempt that is no longer active"
-            ? [red, redToBlue]
-            : [red, redToBlueInFull],
+        steering ? ["keep the session open", red, redToBlueInFull] : [red, redToBlue],
       );
     }).pipe(
       Effect.provide(
@@ -577,6 +572,261 @@ it.live.each([
           }),
           lossDatabase,
         ),
+      ),
+    );
+  }),
+);
+
+// The provider holds exactly the revision the delivery record names. An edit can commit at
+// any await between the first read of the message and the receipt; each must reach the agent
+// exactly once, and a later edit must be a diff from the text the agent really has.
+const gaps = [
+  "after the read and before the record",
+  "after the record and before the call",
+  "during the call",
+  "after the call and before the receipt",
+  "during the call, before a crash",
+  "during the call, when the receipt is lost",
+] as const;
+
+it.live.each(
+  gaps.flatMap((gap) => [
+    { gap, path: "prompt" as const },
+    { gap, path: "steer" as const },
+  ]),
+)("keeps one text for an edit $gap of a $path", ({ gap, path }) =>
+  Effect.gen(function* () {
+    const callEntered = yield* Deferred.make<void>();
+    const finishCall = yield* Deferred.make<void>();
+    const steering = path === "steer";
+    const slug = `${path}-${gap}`.replace(/[^a-z]+/g, "-");
+    const threadId = ThreadId.make(`thread:gap:${slug}`);
+    const messageId = MessageId.make(`message:gap:${slug}`);
+    const steerId = MessageId.make(`message:gap:${slug}:steer`);
+    const target = steering ? steerId : messageId;
+    const deliveries: string[] = [];
+    let armed = false;
+    let edited = false;
+    const crash = gap === "during the call, before a crash";
+    const loseReceipt = gap === "during the call, when the receipt is lost";
+    const blocking = gap === "during the call" || crash || loseReceipt;
+    const editCommand = (text: string, suffix: string) => ({
+      type: "message.edit" as const,
+      commandId: CommandId.make(`command:gap:${slug}:${suffix}`),
+      threadId,
+      messageId: target,
+      text,
+      device: "Web",
+      ...authored,
+    });
+    const carry = (text: string, messageIdOfCall: MessageId) =>
+      Effect.gen(function* () {
+        deliveries.push(text);
+        if (armed && blocking && messageIdOfCall === target) {
+          yield* Deferred.succeed(callEntered, undefined);
+          yield* Deferred.await(finishCall);
+          if (crash) return yield* Effect.never;
+        }
+      });
+    const registry = ProviderAdapterRegistry.layerSingle({
+      ...adapter,
+      openSession: (input) =>
+        Effect.gen(function* () {
+          const queue = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent>();
+          const now = yield* DateTime.now;
+          return {
+            instanceId,
+            driver,
+            providerSessionId: input.providerSessionId,
+            providerSession: {
+              id: input.providerSessionId,
+              driver,
+              providerInstanceId: instanceId,
+              status: "ready",
+              cwd: input.runtimePolicy.cwd ?? "/fallback",
+              model: input.modelSelection.model,
+              capabilities: CodexProviderCapabilities,
+              createdAt: now,
+              updatedAt: now,
+              lastError: null,
+            },
+            events: Stream.fromQueue(queue),
+            ensureThread: ({ threadId: appThreadId }) =>
+              Effect.succeed({
+                id: ProviderThreadId.make(`provider-thread:${appThreadId}`),
+                driver,
+                providerInstanceId: instanceId,
+                providerSessionId: input.providerSessionId,
+                appThreadId,
+                ownerNodeId: null,
+                nativeThreadRef: { driver, nativeId: String(appThreadId), strength: "strong" },
+                nativeConversationHeadRef: null,
+                status: "idle",
+                firstRunOrdinal: null,
+                lastRunOrdinal: null,
+                handoffIds: [],
+                forkedFrom: null,
+                createdAt: now,
+                updatedAt: now,
+              }),
+            resumeThread: ({ providerThread }) => Effect.succeed(providerThread),
+            startTurn: (turn) =>
+              Effect.gen(function* () {
+                const startedAt = yield* DateTime.now;
+                yield* Queue.offer(queue, {
+                  type: "provider_turn.updated",
+                  driver,
+                  providerTurn: {
+                    id: ProviderTurnId.make(`provider-turn:${turn.attemptId}`),
+                    providerThreadId: turn.providerThread.id,
+                    nodeId: turn.rootNodeId,
+                    runAttemptId: turn.attemptId,
+                    nativeTurnRef: { driver, nativeId: String(turn.attemptId), strength: "strong" },
+                    ordinal: turn.providerTurnOrdinal,
+                    status: "running",
+                    startedAt,
+                    completedAt: null,
+                  },
+                });
+                yield* carry(turn.message.text, turn.message.messageId);
+              }),
+            steerTurn: (turn) => carry(turn.message.text, turn.message.messageId),
+            interruptTurn: () => Effect.void,
+            respondToRuntimeRequest: () => Effect.void,
+            readThreadSnapshot: () => Effect.die("unused readThreadSnapshot"),
+            rollbackThread: () => Effect.die("unused rollbackThread"),
+            forkThread: () => Effect.die("unused forkThread"),
+          } satisfies ProviderAdapter.ProviderAdapterSessionRuntime;
+        }),
+    });
+    yield* Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make(`command:gap:create:${slug}`),
+        threadId,
+        projectId: ProjectId.make("project:message-edit"),
+        title: "Edit",
+        modelSelection: { instanceId, model: "gpt-5" },
+        runtimeMode: "approval-required",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        ...authored,
+      });
+      const running = yield* eventSink
+        .stream({
+          threadId,
+          afterSequence: yield* eventSink.latestSequence({ threadId }),
+          eventType: "provider-turn.updated",
+        })
+        .pipe(
+          Stream.filter(
+            ({ event }) =>
+              event.type === "provider-turn.updated" && event.payload.status === "running",
+          ),
+          Stream.take(1),
+          Stream.runDrain,
+          Effect.forkScoped,
+        );
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make(`command:gap:send:${slug}`),
+        threadId,
+        messageId,
+        text: steering ? "keep the session open" : red,
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+        ...authored,
+      });
+      if (steering) {
+        yield* worker.drain();
+        yield* Fiber.join(running);
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make(`command:gap:steer:${slug}`),
+          threadId,
+          messageId: steerId,
+          text: red,
+          attachments: [],
+          dispatchMode: { type: "start_immediately" },
+          deliveryIntent: "auto",
+          ...authored,
+        });
+      }
+      armed = true;
+      const call = yield* worker.drain().pipe(Effect.forkScoped);
+      if (blocking) {
+        yield* Deferred.await(callEntered);
+        yield* orchestrator.dispatch(editCommand(blue, "first"));
+        edited = true;
+        yield* Deferred.succeed(finishCall, undefined);
+      }
+      if (crash) {
+        // The process dies after the provider took the text: only durable state survives.
+        yield* Fiber.interrupt(call);
+        yield* outbox.reconcileAfterProcessLoss;
+      } else {
+        yield* Fiber.join(call);
+      }
+      armed = false;
+      if (!steering) yield* Fiber.join(running);
+      assert.isTrue(edited, "the edit must have landed in the gap");
+      // Durable follow-ups, such as a deferred reconciliation, run here.
+      yield* worker.drain();
+      yield* orchestrator.dispatch(editCommand(green, "second"));
+      yield* worker.drain();
+      const lead = steering ? ["keep the session open"] : [];
+      // A steer leaves no provider evidence, so after a lost settle the note is whole.
+      const unknown = steering && (crash || loseReceipt);
+      assert.deepEqual(
+        deliveries,
+        gap === "after the read and before the record"
+          ? [...lead, blue, blueToGreen]
+          : [...lead, red, unknown ? redToBlueInFull : redToBlue, blueToGreen],
+      );
+    }).pipe(
+      Effect.provide(
+        ProviderReplayHarness.layerWithRegistry({ name: `message-edit-gap-${slug}` }, registry, {
+          runEffectWorker: false,
+          wrapWorkerDispatch: (dispatch) => (command) => {
+            if (command.type !== "message.delivery.record" || command.messageId !== target) {
+              return dispatch(command);
+            }
+            const phase = (command as { readonly phase?: string }).phase;
+            const editHere =
+              !edited &&
+              ((gap === "after the read and before the record" && phase === "sending") ||
+                (gap === "after the call and before the receipt" && phase === "accepted"));
+            if (editHere) {
+              edited = true;
+              return dispatch(editCommand(blue, "first")).pipe(Effect.andThen(dispatch(command)));
+            }
+            if (gap === "after the record and before the call" && phase === "sending" && !edited) {
+              return dispatch(command).pipe(
+                Effect.tap(() =>
+                  Effect.suspend(() => {
+                    edited = true;
+                    return dispatch(editCommand(blue, "first"));
+                  }),
+                ),
+              );
+            }
+            if (loseReceipt && phase !== "sending") {
+              return Effect.fail(
+                new Orchestrator.OrchestratorDispatchError({
+                  commandId: command.commandId,
+                  commandType: command.type,
+                  cause: "Simulated receipt failure",
+                }),
+              );
+            }
+            return dispatch(command);
+          },
+        }),
       ),
     );
   }),
@@ -684,7 +934,13 @@ it.layer(layerTest)("message.edit", (it) => {
         attemptId,
         phase: "sending",
       });
-      const recorded = { key: attemptId, revisionId: null, attemptId, sending: true as const };
+      const recorded = {
+        key: attemptId,
+        revisionId: null,
+        text: red,
+        attemptId,
+        sending: true as const,
+      };
       assert.deepEqual((yield* read)?.providerDelivery, recorded);
       yield* projections.apply({
         id: EventId.make("event:stale-delivery"),

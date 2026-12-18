@@ -209,6 +209,10 @@ export interface ProviderReplayLayerOptions {
   readonly wrapProjectionStore?: (
     store: ProjectionStore.ProjectionStoreV2Shape,
   ) => ProjectionStore.ProjectionStoreV2Shape;
+  /** Lets a test fail or interleave the commands the effect worker dispatches, such as a delivery record. */
+  readonly wrapWorkerDispatch?: (
+    dispatch: EffectWorker.WorkerDispatch,
+  ) => EffectWorker.WorkerDispatch;
   readonly managedPolicy?: ManagedPolicyDocument;
   readonly worktreeSetup?: {
     readonly pending: ThreadWorktreeRestore["Service"]["pendingSetup"];
@@ -456,6 +460,11 @@ export function layerWithRegistry<Error>(
       ),
     ),
     Layer.provide(options.databaseLayer ?? SqlitePersistence.layerMemory),
+    Layer.provide(
+      options.wrapWorkerDispatch === undefined
+        ? Layer.empty
+        : Layer.succeed(EffectWorker.WorkerDispatchWrapper, options.wrapWorkerDispatch),
+    ),
     Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
   );
 

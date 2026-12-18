@@ -96,6 +96,18 @@ export class OrchestrationEffectExecutorV2 extends Context.Service<
   OrchestrationEffectExecutorV2Shape
 >()("t3/orchestration-v2/EffectWorker/OrchestrationEffectExecutorV2") {}
 
+export type WorkerDispatch = ThreadManagementService.ThreadManagementService["Service"]["dispatch"];
+
+/**
+ * Test seam: wraps the dispatch the effect worker uses, so a test can fail a delivery record or
+ * land an edit between a record and its adapter call. Production leaves it as the identity.
+ */
+export const WorkerDispatchWrapper = Context.Reference<
+  (dispatch: WorkerDispatch) => WorkerDispatch
+>("t3/orchestration-v2/EffectWorker/WorkerDispatchWrapper", {
+  defaultValue: () => (dispatch) => dispatch,
+});
+
 export const layerExecutor: Layer.Layer<
   OrchestrationEffectExecutorV2,
   never,
@@ -122,7 +134,12 @@ export const layerExecutor: Layer.Layer<
     const runtimeRequests = yield* RuntimeRequestService.RuntimeRequestServiceV2;
     const threadTitleRegeneration =
       yield* ThreadTitleRegenerationService.ThreadTitleRegenerationService;
-    const threads = yield* ThreadManagementService.ThreadManagementService;
+    const threadManagement = yield* ThreadManagementService.ThreadManagementService;
+    const wrapDispatch = yield* WorkerDispatchWrapper;
+    const threads: typeof threadManagement = {
+      ...threadManagement,
+      dispatch: wrapDispatch(threadManagement.dispatch),
+    };
     const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
     const projectionMaintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
     const settings = yield* ServerSettings.ServerSettingsService;
@@ -743,6 +760,29 @@ export const layerExecutor: Layer.Layer<
                   }),
               ),
             );
+          case "message.delivery.reconcile": {
+            const messageId = effect.request.messageId;
+            // A call still running here settles the record itself; this only covers its loss.
+            return MessageDelivery.awaitDeliverySettled(effect.threadId, messageId).pipe(
+              Effect.andThen(
+                threads.dispatch({
+                  type: "message.delivery.reconcile",
+                  commandId: CommandId.make(`command:${effect.id}`),
+                  threadId: effect.threadId,
+                  messageId,
+                }),
+              ),
+              Effect.asVoid,
+              Effect.mapError(
+                (cause) =>
+                  new OrchestrationEffectExecutionError({
+                    effectId: effect.id,
+                    effectType: effect.request.type,
+                    cause,
+                  }),
+              ),
+            );
+          }
           case "thread-title.generate":
             return threadTitleRegeneration
               .execute({
