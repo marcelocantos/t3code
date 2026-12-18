@@ -149,6 +149,7 @@ export const layerExecutor: Layer.Layer<
         threadId,
         key,
         ...(attemptId === undefined ? {} : { attemptId }),
+        deadline: attemptId === undefined ? STEER_ANSWER_DEADLINE : START_ANSWER_DEADLINE,
       });
     const startRun = (
       effect: EffectOutbox.OrchestrationEffectV2,
@@ -822,6 +823,13 @@ export const layerExecutor: Layer.Layer<
     });
   }),
 );
+
+// A start or steer row blocks later work on its thread, an edit's reconcile row included, so
+// a provider that never answers must not hold it. These bound only the provider's answer to
+// the call, not the turn; a retried steer waits again. A start can include Claude's boot
+// (5 minutes) and MCP registration (90 seconds), which have deadlines of their own.
+const START_ANSWER_DEADLINE = Duration.minutes(8);
+const STEER_ANSWER_DEADLINE = Duration.minutes(1);
 
 // A running effect blocks later work on its thread and its lease is never reclaimed in-process,
 // so a stop that hangs must give up and fall through to the normal retry/fail path.

@@ -489,6 +489,13 @@ export const layer: Layer.Layer<
                       providerTurnId: loaded.providerTurn.id,
                       cause,
                     }),
+                  unanswered: (cause) =>
+                    new ProviderAdapter.ProviderAdapterSteerRunError({
+                      driver: session.driver,
+                      providerThreadId: loaded.providerThread.id,
+                      providerTurnId: loaded.providerTurn.id,
+                      cause,
+                    }),
                 })
           ).pipe(
             Effect.catchTags({
