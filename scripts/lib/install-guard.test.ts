@@ -244,6 +244,8 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "darwin")(
       const dir = scratch("install");
       const apps = NodePath.join(dir, "Applications");
       const backups = NodePath.join(dir, "backups");
+      // The script reads these two paths from the environment. Refuse to run if either would be real.
+      for (const dirPath of [apps, backups]) expect(dirPath.startsWith(root)).toBe(true);
       fakeApp(NodePath.join(apps, "T3 Code+.app"), "0.11.0", commits.live);
       setup(backups);
       const result = await execFile(
@@ -272,6 +274,7 @@ describe.skipIf(HostProcess.Platform.defaultValue() !== "darwin")(
     it("refuses a build missing the installed commit before touching anything", async () => {
       const result = await run(dmg, nothing);
       expect(result.status).toBe(1);
+      expect(result.stdout).not.toContain("Quitting");
       expect(result.stderr).toContain(commits.live.slice(0, 12));
       expect(result.stderr).toContain("live: the build the owner is running");
       expect(NodeFS.readdirSync(result.apps)).toEqual(["T3 Code+.app"]);
