@@ -6647,6 +6647,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         readonly ordinal?: number;
       }) {
         const previousMessage = input.projection.messages.find((row) => row.id === input.messageId);
+        const corrects =
+          input.command.type === "message.dispatch"
+            ? input.command.correctsMessageId
+            : previousMessage?.correctsMessageId;
         const message: OrchestrationV2ConversationMessage = {
           createdBy: input.createdBy,
           creationSource: input.creationSource,
@@ -6675,10 +6679,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ...(previousMessage?.editRevision === undefined
             ? {}
             : { editRevision: previousMessage.editRevision }),
-          ...(input.command.type === "message.dispatch" &&
-          input.command.correctsMessageId !== undefined
-            ? { correctsMessageId: input.command.correctsMessageId }
-            : {}),
+          // A note that waited for its turn is still a note when it joins it.
+          ...(corrects === undefined ? {} : { correctsMessageId: corrects }),
           attachments: input.attachments,
           ...(input.context ? { context: input.context } : {}),
           streaming: false,
@@ -6712,10 +6714,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           messageId: input.messageId,
           ...(message.originalText === undefined ? {} : { originalText: message.originalText }),
           ...(message.editedAt === undefined ? {} : { editedAt: message.editedAt }),
-          ...(input.command.type === "message.dispatch" &&
-          input.command.correctsMessageId !== undefined
-            ? { correctsMessageId: input.command.correctsMessageId }
-            : {}),
+          ...(message.correctsMessageId === undefined
+            ? {}
+            : { correctsMessageId: message.correctsMessageId }),
           inputIntent:
             input.command.type === "queued-message.promote-to-steer"
               ? "promoted_queued_to_steer"
@@ -12851,6 +12852,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
   });
 
+  const EDIT_NOTE_ROOM = 500;
+
   const dispatchMessageEdit = Effect.fn("Orchestrator.dispatchMessageEdit")(function* (
     command: Extract<OrchestrationV2Command, { readonly type: "message.edit" }>,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
@@ -12880,6 +12883,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         commandId: command.commandId,
         commandType: command.type,
         cause: "Only a message you sent can be edited.",
+      });
+    }
+    // An edit must stay sendable as a note carrying its whole text, or it might never reach
+    // the agent; the room is for the note's own words.
+    const longest = PROVIDER_SEND_TURN_MAX_INPUT_CHARS - EDIT_NOTE_ROOM;
+    if (expandAssistantCitationsForProvider(command.text).length > longest) {
+      return yield* new OrchestratorDispatchError({
+        commandId: command.commandId,
+        commandType: command.type,
+        cause: `An edited message cannot exceed ${longest.toLocaleString("en-US")} characters after expanding quotes. Shorten it and try again.`,
       });
     }
     const current = message.text;
@@ -12943,18 +12956,70 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         },
       });
     }
-    const delivery = message.providerDelivery;
-    if (delivery == null) {
-      // No adapter call is recorded: older builds kept no record, and a refused or dropped
-      // prompt clears it. Only a native turn that actually started shows the agent has the
-      // text; the run's "starting" or "running" flag does not. Otherwise the start path
-      // reads the new text when it sends. A steer's run shows nothing about the steer itself.
-      if (
-        run?.startedAt == null ||
-        run.providerThreadId === null ||
-        run.userMessageId !== message.id
-      )
-        return;
+    yield* ensureHeld(command, edited, current, events, effects, now);
+  });
+
+  const queueDeliveryReconcile = (
+    command: OrchestrationV2ServerCommand,
+    messageId: MessageId,
+    effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
+  ) =>
+    Ref.update(effects, (pending) => [
+      ...pending,
+      {
+        id: `effect:message-delivery-reconcile:${command.commandId}`,
+        commandId: command.commandId,
+        threadId: commandThreadId(command),
+        request: { type: "message.delivery.reconcile", messageId },
+      } satisfies PendingOrchestrationEffectV2,
+    ]);
+
+  /**
+   * The one place that decides what an edited message still owes the agent. While a start
+   * or steer of it is pending or running, a durable reconcile effect waits behind that row
+   * in the thread's outbox, so it runs however the call ends. With none left, the stored
+   * record and provider turns decide here. `was` is the text before the edit, when known.
+   */
+  const ensureHeld = Effect.fn("Orchestrator.ensureHeld")(function* (
+    command: OrchestrationV2ServerCommand,
+    message: OrchestrationV2ConversationMessage,
+    was: string | undefined,
+    events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
+    effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
+    now: DateTime.Utc,
+  ) {
+    const delivery = message.providerDelivery ?? null;
+    const { runs } = yield* loadProjectionForCommand(command, ["runs"]);
+    // A refused steer is sent again as the prompt of its own run.
+    const run = runs.findLast((candidate) => candidate.userMessageId === message.id);
+    const carrierRunId = run?.id ?? message.runId;
+    const due =
+      (delivery?.sending === true &&
+        isDeliveryInFlight(message.threadId, message.id, delivery.key)) ||
+      (yield* effectOutbox
+        .hasUnsettledCarrier({
+          threadId: message.threadId,
+          messageId: message.id,
+          // A steer can also ride a restart of the run it was sent into.
+          ...(carrierRunId == null ? {} : { runId: carrierRunId }),
+        })
+        .pipe(mapDispatchError(command)));
+    if (due) {
+      // That call reads the message when it sends; whatever it leaves owed is settled after it.
+      yield* queueDeliveryReconcile(command, message.id, effects);
+      return;
+    }
+    if (delivery !== null) {
+      yield* settleDelivery(command, message, delivery, events, effects, now);
+      return;
+    }
+    // No adapter call is recorded: older builds kept no record, and a refused or dropped
+    // call clears it.
+    let full = was === undefined;
+    if (run !== undefined) {
+      // For a prompt, only a native turn that actually started shows the agent has the
+      // text. Without one it never arrived, and a later start reads the new text.
+      if (run.startedAt == null || run.providerThreadId === null) return;
       const { attempts, providerTurns } = yield* loadProjectionForCommand(
         command,
         ["attempts", "providerTurns"],
@@ -12971,34 +13036,21 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         )
       )
         return;
-      yield* dispatchEditNote(
-        command.commandId,
-        edited,
-        current,
-        projection.messages,
-        events,
-        effects,
-      );
+    } else if (message.runId === null) {
       return;
+    } else {
+      // A steer leaves no provider evidence: the agent may hold an older text or none.
+      full = true;
     }
-    if (
-      delivery.sending === true &&
-      isDeliveryInFlight(command.threadId, message.id, delivery.key)
-    ) {
-      // The call carries the revision its record names. When it settles, the agent gets one
-      // diff from that text; the outbox effect does it if this process dies first.
-      yield* Ref.update(effects, (pending) => [
-        ...pending,
-        {
-          id: `effect:message-delivery-reconcile:${command.commandId}`,
-          commandId: command.commandId,
-          threadId: command.threadId,
-          request: { type: "message.delivery.reconcile", messageId: message.id },
-        } satisfies PendingOrchestrationEffectV2,
-      ]);
-      return;
-    }
-    yield* settleDelivery(command, edited, delivery, events, effects, now);
+    yield* carryDelivery(
+      command,
+      message,
+      { key: "note", revisionId: null, text: was ?? message.originalText ?? message.text },
+      full,
+      events,
+      effects,
+      now,
+    );
   });
 
   /**
@@ -13170,8 +13222,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     switch (command.phase) {
       case "sending":
         if (
-          (message.editRevision?.id ?? null) !== command.revisionId ||
-          message.text !== command.text
+          command.stale !== true &&
+          ((message.editRevision?.id ?? null) !== command.revisionId ||
+            message.text !== command.text)
         ) {
           return yield* new OrchestratorDispatchError({
             commandId: command.commandId,
@@ -13180,6 +13233,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           });
         }
         yield* emitDeliveryUpdate(events, command, message, { ...carried, sending: true }, now);
+        if (message.text !== command.text)
+          yield* queueDeliveryReconcile(command, message.id, effects);
         return;
       case "accepted":
         if (recorded?.key === command.key && recorded.sending === true) {
@@ -13211,14 +13266,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       messageIds: [command.messageId],
     });
     const message = messages.find((candidate) => candidate.id === command.messageId);
-    const delivery = message?.providerDelivery;
     if (message === undefined) return;
     const now = yield* DateTime.now;
-    if (
-      delivery?.sending === true &&
-      !isDeliveryInFlight(command.threadId, message.id, delivery.key)
-    ) {
-      yield* settleDelivery(command, message, delivery, events, effects, now);
+    if (isEditableSentMessage(message)) {
+      yield* ensureHeld(command, message, undefined, events, effects, now);
     }
     yield* restateDelivery(events, command, message, now);
   });

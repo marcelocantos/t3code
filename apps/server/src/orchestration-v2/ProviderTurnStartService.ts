@@ -2322,21 +2322,14 @@ export const layer: Layer.Layer<
           turn: Parameters<typeof session.startTurn>[0],
         ) => ReturnType<typeof session.startTurn>,
       ) => {
-        const refuse = (cause: string) =>
-          new ProviderAdapter.ProviderAdapterTurnStartError({
-            driver: session.driver,
-            threadId: turn.threadId,
-            providerThreadId: turn.providerThread.id,
-            runId: turn.runId,
-            cause,
-            refusedBeforePrompt: true,
-          });
         return deliveryGuard === undefined
           ? send(turn)
           : deliveryGuard({
               message: providerMessage,
-              // The record names the revision this call carries; an edit after the first
-              // read is rendered here, after the inline context, as the start path renders it.
+              // The record names the revision this call carries. An edit after the first read
+              // is rendered here, after the inline context, as the start path renders it. One
+              // that changes how the turn starts is not: the call carries what it read, and
+              // the edit follows as a note.
               send: (carried) => {
                 if (carried.text === providerMessage.text) return send(turn);
                 const text = turn.message.text;
@@ -2345,8 +2338,7 @@ export const layer: Layer.Layer<
                   isSlashCommandMessage(carried) !== slashCommand ||
                   isOversizedPrompt(carried.text)
                 ) {
-                  // The start retries from a fresh read.
-                  return Effect.fail(refuse("The prompt changed while the turn was starting."));
+                  return undefined;
                 }
                 return send({
                   ...turn,
@@ -2365,6 +2357,15 @@ export const layer: Layer.Layer<
                   runId: turn.runId,
                   cause,
                   refusedBeforePrompt: true,
+                }),
+              // Whether the provider took the prompt is unknown, so this is no refusal.
+              unanswered: (cause) =>
+                new ProviderAdapter.ProviderAdapterTurnStartError({
+                  driver: session.driver,
+                  threadId: turn.threadId,
+                  providerThreadId: turn.providerThread.id,
+                  runId: turn.runId,
+                  cause,
                 }),
             });
       };

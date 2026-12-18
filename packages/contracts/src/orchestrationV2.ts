@@ -3953,8 +3953,10 @@ const OrchestrationV2InternalCommand = Schema.Union([
     attemptId: Schema.optional(RunAttemptId),
     /** sending: before the call. accepted: the call returned. refused: no part arrived. */
     phase: Schema.Literals(["sending", "accepted", "refused"]),
+    /** With `sending`: the call knowingly carries a revision older than the current one. */
+    stale: Schema.optional(Schema.Literal(true)),
   }),
-  // Settles a `sending` record whose call no longer runs here, from durable evidence.
+  // Brings the agent to the message's current text once no call can still carry it.
   Schema.Struct({
     type: Schema.Literal("message.delivery.reconcile"),
     commandId: CommandId,

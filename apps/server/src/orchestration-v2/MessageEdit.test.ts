@@ -1153,7 +1153,7 @@ it.live.each(owed)("delivers an edit after %s", (ending) =>
             }
             const phase = (command as { readonly phase?: string }).phase;
             // The installed build wrote no record around a steer.
-            if (unrecorded) return Effect.succeed({ sequence: 0 }) as ReturnType<typeof dispatch>;
+            if (unrecorded) return Effect.succeed({ sequence: 0, storedEvents: [] });
             if (slash && phase === "sending" && !edited) {
               edited = true;
               return dispatch(editCommand(first, "first")).pipe(Effect.andThen(dispatch(command)));

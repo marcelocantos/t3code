@@ -242,6 +242,12 @@ export interface EffectOutboxV2Shape {
     threadId: ThreadId,
     messageId: MessageId,
   ) => Effect.Effect<Option.Option<OrchestrationEffectV2>, EffectOutboxError>;
+  /** Whether a start of this run or a steer of this message is still pending or running. */
+  readonly hasUnsettledCarrier: (input: {
+    readonly threadId: ThreadId;
+    readonly messageId: MessageId;
+    readonly runId?: RunId;
+  }) => Effect.Effect<boolean, EffectOutboxError>;
   readonly cancelUnsettled: (input: {
     readonly threadId: ThreadId;
     readonly effectTypes: ReadonlyArray<OrchestrationEffectRequestV2["type"]>;
@@ -505,6 +511,30 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
             isEffectOutboxError(cause)
               ? cause
               : new EffectOutboxError({ operation: "first-steer", cause }),
+          ),
+        ),
+      hasUnsettledCarrier: ({ threadId, messageId, runId }) =>
+        sql<{ readonly found: number }>`
+          SELECT 1 AS found
+          FROM orchestration_v2_effect_outbox
+          WHERE thread_id = ${threadId}
+            AND status IN ('pending', 'running')
+            AND (
+              (
+                effect_type = 'provider-turn.steer'
+                AND json_extract(payload_json, '$.messageId') = ${messageId}
+              )
+              OR (
+                effect_type IN ('provider-turn.start', 'provider-turn.restart')
+                AND json_extract(payload_json, '$.runId') = ${runId ?? null}
+              )
+            )
+          LIMIT 1
+        `.pipe(
+          NodeSqliteClient.readOnly,
+          Effect.map((rows) => rows.length > 0),
+          Effect.mapError(
+            (cause) => new EffectOutboxError({ operation: "has-unsettled-carrier", cause }),
           ),
         ),
       cancelUnsettled: Effect.fn("EffectOutbox.cancelUnsettled")(

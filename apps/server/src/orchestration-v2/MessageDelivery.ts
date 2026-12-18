@@ -10,9 +10,10 @@ import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
-import type * as Duration from "effect/Duration";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Schedule from "effect/Schedule";
@@ -27,6 +28,15 @@ export class MessageRevisionChanged {
   readonly _tag = "MessageRevisionChanged";
   readonly message: OrchestrationV2ConversationMessage;
   constructor(message: OrchestrationV2ConversationMessage) {
+    this.message = message;
+  }
+}
+
+/** The provider did not answer in time, so whether it took the message is unknown. */
+class MessageDeliveryDeadlineExceeded {
+  readonly _tag = "MessageDeliveryDeadlineExceeded";
+  readonly message: string;
+  constructor(message: string) {
     this.message = message;
   }
 }
@@ -63,17 +73,20 @@ export const awaitDeliverySettled = (threadId: ThreadId, messageId: MessageId) =
 
 /**
  * Wraps an adapter call that carries an editable message. The call sends exactly the
- * revision its `sending` record names: that write fails if the message has moved on, and
- * the call then renders the newer revision. A return records `accepted`, a proven refusal
- * `refused`; any other end, or a lost settle, leaves `sending` for reconciliation.
+ * revision its `sending` record names. A return records `accepted`, a proven refusal
+ * `refused`; any other end, a missed deadline or a lost settle leaves `sending` for the
+ * reconcile effect, which runs after this call's outbox row has settled.
  */
 export type MessageDeliveryGuard = <A, E>(input: {
   readonly message: OrchestrationV2ConversationMessage;
-  readonly send: (message: OrchestrationV2ConversationMessage) => Effect.Effect<A, E>;
+  /** The call carrying this revision, or undefined when only the revision first read fits. */
+  readonly send: (message: OrchestrationV2ConversationMessage) => Effect.Effect<A, E> | undefined;
   /** True only when the error proves the provider received no part of the message. */
   readonly refused: (error: E) => boolean;
   /** The error to fail with when the record cannot be written before the call. */
   readonly unrecorded: (cause: unknown) => E;
+  /** The error to fail with when the provider misses the deadline; it must not read as refused. */
+  readonly unanswered: (cause: MessageDeliveryDeadlineExceeded) => E;
 }) => Effect.Effect<A, E>;
 
 let calls = 0;
@@ -86,8 +99,10 @@ export const makeMessageDeliveryGuard =
     /** One adapter call: a run attempt, or a steer. */
     readonly key: string;
     readonly attemptId?: RunAttemptId;
+    /** How long the provider may take to answer before the call is given up as unknown. */
+    readonly deadline: Duration.Duration;
   }): MessageDeliveryGuard =>
-  ({ message, send, refused, unrecorded }) =>
+  ({ message, send, refused, unrecorded, unanswered }) =>
     Effect.flatMap(Clock.currentTimeMillis, (startedAt) => {
       // A retried call writes its own records rather than replaying an earlier call's.
       const call = `${startedAt}-${(calls += 1)}`;
@@ -95,12 +110,13 @@ export const makeMessageDeliveryGuard =
         phase: DeliveryRecord["phase"],
         carried: OrchestrationV2ConversationMessage,
         attempt = 0,
+        stale = false,
       ) =>
         options
           .dispatch({
             type: "message.delivery.record",
             commandId: CommandId.make(
-              `command:message-delivery:${options.key}:${call}:${phase}:${attempt}`,
+              `command:message-delivery:${options.key}:${call}:${phase}:${attempt}${stale ? ":stale" : ""}`,
             ),
             threadId: options.threadId,
             messageId: carried.id,
@@ -109,6 +125,7 @@ export const makeMessageDeliveryGuard =
             key: options.key,
             ...(options.attemptId === undefined ? {} : { attemptId: options.attemptId }),
             phase,
+            ...(stale ? { stale: true as const } : {}),
           })
           .pipe(
             Effect.retry({
@@ -117,27 +134,77 @@ export const makeMessageDeliveryGuard =
               while: (error) => revisionChanged(error) === undefined,
             }),
           );
-      const reserve = (
+      type Reserved<A, E> = {
+        readonly carried: OrchestrationV2ConversationMessage;
+        readonly call: Effect.Effect<A, E>;
+      };
+      // Writes the record for the newest revision the call can carry. When it can carry only
+      // the revision it first read, the record says so and the reconcile effect sends the rest.
+      const reserve = <A, E>(
+        render: (message: OrchestrationV2ConversationMessage) => Effect.Effect<A, E> | undefined,
+        first: Effect.Effect<A, E>,
         carried: OrchestrationV2ConversationMessage,
         attempt: number,
-      ): Effect.Effect<OrchestrationV2ConversationMessage, DispatchError> =>
-        record("sending", carried, attempt).pipe(
-          Effect.as(carried),
+      ): Effect.Effect<Reserved<A, E>, DispatchError> => {
+        const rendered = carried === message ? first : render(carried);
+        if (rendered === undefined || attempt > MAX_REVISION_RETRIES) {
+          return record("sending", message, attempt, true).pipe(
+            Effect.as({ carried: message, call: first }),
+          );
+        }
+        return record("sending", carried, attempt).pipe(
+          Effect.as({ carried, call: rendered }),
           Effect.catch((error) => {
             const changed = revisionChanged(error);
-            return changed === undefined || attempt >= MAX_REVISION_RETRIES
+            return changed === undefined
               ? Effect.fail(error)
-              : reserve(changed.message, attempt + 1);
+              : reserve(render, first, changed.message, attempt + 1);
           }),
         );
+      };
       const id = slot(options.threadId, message.id);
       return Effect.uninterruptibleMask((restore) =>
         Effect.gen(function* () {
+          const first = send(message);
+          if (first === undefined) {
+            return yield* Effect.fail(unrecorded("The call cannot carry the message it read."));
+          }
+          const deadline = (yield* MessageDeliveryDeadline) ?? options.deadline;
           const settled = yield* Deferred.make<void>();
           inFlight.set(id, { key: options.key, settled });
           return yield* Effect.gen(function* () {
-            const carried = yield* reserve(message, 0).pipe(Effect.mapError(unrecorded));
-            const exit = yield* Effect.exit(restore(send(carried)));
+            const reserved = yield* reserve(send, first, message, 0).pipe(
+              Effect.mapError(unrecorded),
+            );
+            // Detached, so a provider that ignores interruption cannot outlast the deadline.
+            const fiber = yield* Effect.forkDetach(restore(reserved.call));
+            const answered = yield* restore(
+              Fiber.await(fiber).pipe(
+                Effect.map((exit) => ({ exit })),
+                Effect.timeoutOrElse({
+                  duration: deadline,
+                  orElse: () => Effect.undefined,
+                }),
+              ),
+            ).pipe(Effect.onInterrupt(() => Effect.forkDetach(Fiber.interrupt(fiber))));
+            if (answered === undefined) {
+              // An answer after this is never recorded: the record stays `sending`.
+              yield* Effect.forkDetach(Fiber.interrupt(fiber));
+              yield* Effect.logWarning("A provider call carrying a message missed its deadline", {
+                threadId: options.threadId,
+                messageId: message.id,
+                key: options.key,
+                deadline: Duration.format(deadline),
+              });
+              return yield* Effect.fail(
+                unanswered(
+                  new MessageDeliveryDeadlineExceeded(
+                    `The provider did not answer within ${Duration.format(deadline)}.`,
+                  ),
+                ),
+              );
+            }
+            const { exit } = answered;
             const failure = Exit.isFailure(exit)
               ? Option.getOrUndefined(Cause.findErrorOption(exit.cause))
               : undefined;
@@ -147,7 +214,7 @@ export const makeMessageDeliveryGuard =
                 ? "refused"
                 : undefined;
             if (phase !== undefined) {
-              yield* record(phase, carried).pipe(
+              yield* record(phase, reserved.carried).pipe(
                 Effect.catch((cause) =>
                   Effect.logError("Could not settle a message delivery record", {
                     threadId: options.threadId,
