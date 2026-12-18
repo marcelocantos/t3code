@@ -826,15 +826,16 @@ export type OrchestrationV2AcceptedMessage = {
   readonly text: string;
 };
 /**
- * What a provider holds of an editable message, written before the adapter call. It always
- * names the current revision: later edits reach the provider as notes or clear it. `sending`
- * means unresolved, so a later edit carries the full text.
+ * The revision of an editable message an adapter call carried, written atomically with the
+ * read that fixed it. `sending` means the call has not settled: an edit then waits for it.
  */
 export const OrchestrationV2MessageProviderDelivery = Schema.Struct({
   /** Identifies one adapter call: the run attempt for a prompt, or the steer. */
   key: Schema.String,
   revisionId: Schema.NullOr(CommandId),
-  /** A prompt's attempt, whose provider turn shows whether the prompt was dropped. */
+  /** The message text at that revision: the base of the next word diff. */
+  text: Schema.String,
+  /** A prompt's attempt, whose provider turn shows whether the prompt arrived. */
   attemptId: Schema.optional(RunAttemptId),
   sending: Schema.optional(Schema.Literal(true)),
 });
@@ -3952,6 +3953,13 @@ const OrchestrationV2InternalCommand = Schema.Union([
     attemptId: Schema.optional(RunAttemptId),
     /** sending: before the call. accepted: the call returned. refused: no part arrived. */
     phase: Schema.Literals(["sending", "accepted", "refused"]),
+  }),
+  // Settles a `sending` record whose call no longer runs here, from durable evidence.
+  Schema.Struct({
+    type: Schema.Literal("message.delivery.reconcile"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    messageId: MessageId,
   }),
   // The server issues this after checking the value against the run's declared schema.
   Schema.Struct({

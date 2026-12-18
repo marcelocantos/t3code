@@ -710,6 +710,29 @@ export const layerExecutor: Layer.Layer<
                   }),
               ),
             );
+          case "message.delivery.reconcile": {
+            const messageId = effect.request.messageId;
+            // A call still running here settles the record itself; this only covers its loss.
+            return MessageDelivery.awaitDeliverySettled(effect.threadId, messageId).pipe(
+              Effect.andThen(
+                threads.dispatch({
+                  type: "message.delivery.reconcile",
+                  commandId: CommandId.make(`command:${effect.id}`),
+                  threadId: effect.threadId,
+                  messageId,
+                }),
+              ),
+              Effect.asVoid,
+              Effect.mapError(
+                (cause) =>
+                  new OrchestrationEffectExecutionError({
+                    effectId: effect.id,
+                    effectType: effect.request.type,
+                    cause,
+                  }),
+              ),
+            );
+          }
           case "thread-title.generate":
             return threadTitleRegeneration
               .execute({

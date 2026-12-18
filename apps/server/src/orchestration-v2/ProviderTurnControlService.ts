@@ -457,43 +457,42 @@ export const layer: Layer.Layer<
             input.threadId,
           );
           const session = loaded.session.value;
-          const steerTurn = session.steerTurn({
-            threadId: input.threadId,
-            runId: run.id,
-            providerThread: loaded.providerThread,
-            providerTurnId: loaded.providerTurn.id,
-            ...(input.modelSelection === undefined ? {} : { modelSelection: input.modelSelection }),
-            ...(appContext.length === 0 ? {} : { appContext }),
-            message: {
-              messageId: message.id,
-              text: withMessageSenderNote(
-                message,
-                projectComposerContextForProvider({
-                  text: message.text,
-                  records: message.context?.records ?? [],
-                }),
-              ),
-              attachments: message.attachments,
-              createdBy: message.createdBy,
-              creationSource: message.creationSource,
-              ...(message.scheduledTaskId === undefined
+          const steerTurn = (carried: typeof message) =>
+            session.steerTurn({
+              threadId: input.threadId,
+              runId: run.id,
+              providerThread: loaded.providerThread,
+              providerTurnId: loaded.providerTurn.id,
+              ...(input.modelSelection === undefined
                 ? {}
-                : { scheduledTaskId: message.scheduledTaskId }),
-              ...(message.senderThreadId === undefined
-                ? {}
-                : { senderThreadId: message.senderThreadId }),
-            },
-          });
+                : { modelSelection: input.modelSelection }),
+              ...(appContext.length === 0 ? {} : { appContext }),
+              message: {
+                messageId: carried.id,
+                text: withMessageSenderNote(
+                  carried,
+                  projectComposerContextForProvider({
+                    text: carried.text,
+                    records: carried.context?.records ?? [],
+                  }),
+                ),
+                attachments: carried.attachments,
+                createdBy: carried.createdBy,
+                creationSource: carried.creationSource,
+                ...(carried.scheduledTaskId === undefined
+                  ? {}
+                  : { scheduledTaskId: carried.scheduledTaskId }),
+                ...(carried.senderThreadId === undefined
+                  ? {}
+                  : { senderThreadId: carried.senderThreadId }),
+              },
+            });
           const guard = isEditableSentMessage(message) ? input.deliveryGuard : undefined;
           yield* (
             guard === undefined
-              ? steerTurn
+              ? steerTurn(message)
               : guard({
-                  message: {
-                    messageId: message.id,
-                    revisionId: message.editRevision?.id ?? null,
-                    text: message.text,
-                  },
+                  message,
                   send: steerTurn,
                   // These say the provider turn took no part of the message.
                   refused: (error) =>

@@ -17,6 +17,7 @@ import {
   type OrchestrationV2TurnItem,
   isDeliveredProviderTurn,
   isEditableSentMessage,
+  type OrchestrationV2ConversationMessage,
   parseGoalCommand,
   RunId,
   RunAttemptId,
@@ -1222,24 +1223,26 @@ export const layer: Layer.Layer<
         }
         providerMessage = latest;
       }
-      const messageText = withMessageSenderNote(
-        providerMessage,
-        projectComposerContextForProvider({
-          text: providerMessage.text,
-          records: providerMessage.context?.records ?? [],
-        }),
-      );
       const slashCommand = isSlashCommandMessage(providerMessage);
       const goalDriver =
         session.driver === "codex" ||
         session.driver === "claudeAgent" ||
         session.providerSession.capabilities.turns.supportsNativeGoals === true;
-      const goalCommand = goalDriver && parseGoalCommand(providerMessage) !== null;
-      // Part of the user text, so every way a turn starts carries it, after the user's own words.
-      const userText =
-        run.outputSchema === undefined || goalCommand || isProviderCommand(providerMessage)
+      const renderUserText = (source: OrchestrationV2ConversationMessage) => {
+        const messageText = withMessageSenderNote(
+          source,
+          projectComposerContextForProvider({
+            text: source.text,
+            records: source.context?.records ?? [],
+          }),
+        );
+        const goalCommand = goalDriver && parseGoalCommand(source) !== null;
+        // Part of the user text, so every way a turn starts carries it, after the user's own words.
+        return run.outputSchema === undefined || goalCommand || isProviderCommand(source)
           ? messageText
           : `${messageText}\n\n${outputInstructions(run.outputSchema)}`;
+      };
+      const userText = renderUserText(providerMessage);
       // The provider turn marks cancellation work delivered; restart continuations use their own text or resume natively.
       const noteContinuation = isRestartNoteContinuation(
         run,
@@ -2315,17 +2318,44 @@ export const layer: Layer.Layer<
           : undefined;
       const guardPrompt = (
         turn: Parameters<typeof session.startTurn>[0],
-        send: ReturnType<typeof session.startTurn>,
-      ) =>
-        deliveryGuard === undefined
-          ? send
+        send: (
+          turn: Parameters<typeof session.startTurn>[0],
+        ) => ReturnType<typeof session.startTurn>,
+      ) => {
+        const refuse = (cause: string) =>
+          new ProviderAdapter.ProviderAdapterTurnStartError({
+            driver: session.driver,
+            threadId: turn.threadId,
+            providerThreadId: turn.providerThread.id,
+            runId: turn.runId,
+            cause,
+            refusedBeforePrompt: true,
+          });
+        return deliveryGuard === undefined
+          ? send(turn)
           : deliveryGuard({
-              message: {
-                messageId: providerMessage.id,
-                revisionId: providerMessage.editRevision?.id ?? null,
-                text: providerMessage.text,
+              message: providerMessage,
+              // The record names the revision this call carries; an edit after the first
+              // read is rendered here, after the inline context, as the start path renders it.
+              send: (carried) => {
+                if (carried.text === providerMessage.text) return send(turn);
+                const text = turn.message.text;
+                if (
+                  !text.endsWith(userText) ||
+                  isSlashCommandMessage(carried) !== slashCommand ||
+                  isOversizedPrompt(carried.text)
+                ) {
+                  // The start retries from a fresh read.
+                  return Effect.fail(refuse("The prompt changed while the turn was starting."));
+                }
+                return send({
+                  ...turn,
+                  message: {
+                    ...turn.message,
+                    text: text.slice(0, text.length - userText.length) + renderUserText(carried),
+                  },
+                });
               },
-              send,
               refused: refusedBeforePrompt,
               unrecorded: (cause) =>
                 new ProviderAdapter.ProviderAdapterTurnStartError({
@@ -2337,18 +2367,19 @@ export const layer: Layer.Layer<
                   refusedBeforePrompt: true,
                 }),
             });
+      };
       const promptSession =
         deliveryGuard === undefined
           ? session
           : {
               ...session,
               startTurn: (turn: Parameters<typeof session.startTurn>[0]) =>
-                guardPrompt(turn, session.startTurn(turn)),
+                guardPrompt(turn, session.startTurn),
               ...(session.compactThread === undefined
                 ? {}
                 : {
                     compactThread: (turn: Parameters<typeof session.startTurn>[0]) =>
-                      guardPrompt(turn, session.compactThread!(turn)),
+                      guardPrompt(turn, session.compactThread!),
                   }),
             };
       const retryHandoffIds = new Set(retryHandoff.handoffs.map((handoff) => handoff.id));
