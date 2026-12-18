@@ -897,6 +897,12 @@ export interface OrchestrationEffectWorkerOptions {
   readonly maxAttempts?: number;
 }
 
+/** Test seam: options a test layer sets over the worker the runtime builds, such as one attempt. */
+export const WorkerOptionsOverride = Context.Reference<OrchestrationEffectWorkerOptions>(
+  "t3/orchestration-v2/EffectWorker/WorkerOptionsOverride",
+  { defaultValue: () => ({}) },
+);
+
 export const layerWithOptions = (
   options: OrchestrationEffectWorkerOptions = {},
 ): Layer.Layer<
@@ -909,8 +915,9 @@ export const layerWithOptions = (
     Effect.gen(function* () {
       const outbox = yield* EffectOutbox.EffectOutboxV2;
       const executor = yield* OrchestrationEffectExecutorV2;
-      const workerId = options.workerId ?? `orchestration-v2:${process.pid}`;
-      const maxAttempts = Math.max(1, options.maxAttempts ?? 5);
+      const override = yield* WorkerOptionsOverride;
+      const workerId = override.workerId ?? options.workerId ?? `orchestration-v2:${process.pid}`;
+      const maxAttempts = Math.max(1, override.maxAttempts ?? options.maxAttempts ?? 5);
       const wasCancelled = (effectId: string) =>
         outbox.get(effectId).pipe(
           Effect.map(

@@ -210,6 +210,8 @@ export interface ProviderReplayLayerOptions {
     store: ProjectionStore.ProjectionStoreV2Shape,
   ) => ProjectionStore.ProjectionStoreV2Shape;
   /** Lets a test fail or interleave the commands the effect worker dispatches, such as a delivery record. */
+  /** Lets a test end an effect on its first failure instead of waiting out retries. */
+  readonly effectWorker?: EffectWorker.OrchestrationEffectWorkerOptions;
   readonly wrapWorkerDispatch?: (
     dispatch: EffectWorker.WorkerDispatch,
   ) => EffectWorker.WorkerDispatch;
@@ -460,6 +462,11 @@ export function layerWithRegistry<Error>(
       ),
     ),
     Layer.provide(options.databaseLayer ?? SqlitePersistence.layerMemory),
+    Layer.provide(
+      options.effectWorker === undefined
+        ? Layer.empty
+        : Layer.succeed(EffectWorker.WorkerOptionsOverride, options.effectWorker),
+    ),
     Layer.provide(
       options.wrapWorkerDispatch === undefined
         ? Layer.empty

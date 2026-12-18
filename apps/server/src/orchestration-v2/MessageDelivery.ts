@@ -8,7 +8,9 @@ import {
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
+import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
+import type * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
@@ -33,6 +35,12 @@ const revisionChanged = (error: unknown): MessageRevisionChanged | undefined =>
   Predicate.hasProperty(error, "cause") && error.cause instanceof MessageRevisionChanged
     ? error.cause
     : undefined;
+
+/** Overrides how long an adapter call may hold a message's delivery open. Unset: per call. */
+export const MessageDeliveryDeadline = Context.Reference<Duration.Duration | undefined>(
+  "t3/orchestration-v2/MessageDelivery/MessageDeliveryDeadline",
+  { defaultValue: () => undefined },
+);
 
 // Calls running in this process. A crash empties it, which is what makes a surviving
 // `sending` record mean "unknown" rather than "in flight".
