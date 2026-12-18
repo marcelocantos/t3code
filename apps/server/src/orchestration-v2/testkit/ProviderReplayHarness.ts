@@ -305,6 +305,8 @@ export function layerWithRegistry<Error>(
       dispatch: Orchestrator.OrchestratorV2["Service"]["dispatch"],
     ) => Orchestrator.OrchestratorV2["Service"]["dispatch"];
     readonly managedPolicy?: ManagedPolicyDocument;
+    /** Lets a test end an effect on its first failure instead of waiting out retries. */
+    readonly effectWorker?: EffectWorker.OrchestrationEffectWorkerOptions;
     /** The instances the ingestor reads snapshots from, such as an endpoint behind a hub. */
     readonly providerInstances?: Partial<
       ProviderInstanceRegistry.ProviderInstanceRegistry["Service"]
@@ -613,7 +615,7 @@ export function layerWithRegistry<Error>(
       ),
     ),
   );
-  const layerEffectWorkerProvided = EffectWorker.layer.pipe(
+  const layerEffectWorkerProvided = EffectWorker.layerWithOptions(options.effectWorker).pipe(
     Layer.provide(Layer.merge(layerStores, layerEffectExecutorProvided)),
   );
   const layerReplayRuntime = Layer.mergeAll(
