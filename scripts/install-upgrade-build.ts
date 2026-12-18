@@ -10,10 +10,17 @@
 //      retired side-by-side T3 Code+ build that used the name,
 //   5. renames the new app into place, launches it and waits for its backend to answer.
 //
+// Before step 2 it also refuses a build whose commit does not contain the installed build's
+// commit as an ancestor, naming the commits it lacks: an install must never silently drop work the
+// running app has. `--override "<reason>"` is the explicit, logged way to do that deliberately.
+// One lock covers the whole run, so two installs never overlap. Decisions go to
+// ~/.t3-backups/install-guard.log.
+//
 // --check stops after step 2 and touches nothing installed. If it fails after step 3, `--rollback <backup dir>` puts the old app and state back.
 //
 //   node scripts/install-upgrade-build.ts --check release/T3-Code-0.9.0-arm64.dmg
 //   node scripts/install-upgrade-build.ts release/T3-Code-0.9.0-arm64.dmg
+//   node scripts/install-upgrade-build.ts --override "why live commits may be dropped" <dmg>
 //   node scripts/install-upgrade-build.ts --rollback ~/.t3-backups/upgrade-0.8.0-to-0.9.0-20261205-1000
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
@@ -21,15 +28,28 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeUtil from "node:util";
 
+import {
+  InstallRefusedError,
+  guardInstall,
+  readAppCommit,
+  recordInstall,
+  withInstallLock,
+} from "./lib/install-guard.ts";
+
 const BUNDLE_ID = "com.t3tools.t3code";
 const APP_NAME = "T3 Code+.app";
-const APP = `/Applications/${APP_NAME}`;
+// Overridable only so tests can run this script against a scratch directory.
+const APPLICATIONS_DIR = process.env.T3_INSTALL_APPLICATIONS_DIR ?? "/Applications";
+const APP = `${APPLICATIONS_DIR}/${APP_NAME}`;
 // Upgrade builds before 0.9 kept the official app's file name.
-const LEGACY_APP = "/Applications/T3 Code (Beta).app";
+const LEGACY_APP = `${APPLICATIONS_DIR}/T3 Code (Beta).app`;
 const HOME = NodeOS.homedir();
 const STATE_DIR = NodePath.join(HOME, ".t3/userdata");
 const PROFILE_DIR = NodePath.join(HOME, "Library/Application Support/t3code-v2");
-const BACKUP_ROOT = NodePath.join(HOME, ".t3-backups");
+const BACKUP_ROOT = process.env.T3_INSTALL_BACKUP_ROOT ?? NodePath.join(HOME, ".t3-backups");
+const LOCK_PATH = NodePath.join(BACKUP_ROOT, "install.lock");
+const GUARD_LOG = NodePath.join(BACKUP_ROOT, "install-guard.log");
+const REPO_ROOT = NodePath.resolve(import.meta.dirname, "..");
 const STATE_FILES = ["statev2.sqlite", "statev2.sqlite-wal", "statev2.sqlite-shm"];
 const BACKEND_READY_URL = "http://127.0.0.1:3773/.well-known/t3/environment";
 const QUIT_TIMEOUT_MS = 120_000;
@@ -44,6 +64,10 @@ const { values, positionals } = NodeUtil.parseArgs({
     rollback: { type: "string" },
     check: { type: "boolean", default: false },
     "allow-same-version": { type: "boolean", default: false },
+    // Install although the build lacks commits of the running one. Needs a reason; it is logged.
+    override: { type: "string" },
+    // The repository the builds' commits are looked up in; the one holding this script by default.
+    repo: { type: "string", default: REPO_ROOT },
   },
 });
 
@@ -218,7 +242,7 @@ async function rollback(backup: string) {
   }
   NodeFS.renameSync(PROFILE_DIR, NodePath.join(failed, "t3code-v2"));
   run("cp", ["-Rc", NodePath.join(backup, "t3code-v2"), PROFILE_DIR]);
-  const restored = NodePath.join("/Applications", oldName!);
+  const restored = NodePath.join(APPLICATIONS_DIR, oldName!);
   run("ditto", [oldApp, restored]);
   console.log(
     `Restored the app and state from ${backup}; what the failed build wrote is in ${failed}.`,
@@ -235,7 +259,7 @@ async function install(dmg: string) {
   const mount = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-upgrade-"));
   if (tryRun("hdiutil", ["attach", "-nobrowse", "-readonly", "-mountpoint", mount, dmg]) === null)
     fail(`Cannot mount ${dmg}. If it is already open in Finder, eject it first.`);
-  const staged = NodePath.join("/Applications", `${APP_NAME}.installing`);
+  const staged = NodePath.join(APPLICATIONS_DIR, `${APP_NAME}.installing`);
   let version: string;
   try {
     const source = NodePath.join(mount, APP_NAME);
@@ -246,6 +270,15 @@ async function install(dmg: string) {
     const order = compareVersions(version, installed);
     if (order < 0 || (order === 0 && !values["allow-same-version"]))
       fail(`${dmg} is ${version}; ${installed} is installed.`);
+    // Before anything is copied or quit: the new build must contain what the running one has.
+    const decision = guardInstall({
+      repo: NodePath.resolve(values.repo),
+      live: readAppCommit(current),
+      candidate: readAppCommit(source),
+      override: values.override,
+      logPath: GUARD_LOG,
+    });
+    if (decision.outcome === "override") step(`Override logged in ${GUARD_LOG}`);
     NodeFS.rmSync(staged, { recursive: true, force: true });
     step(`Copying ${version} beside the installed ${installed}`);
     run("ditto", [source, staged]);
@@ -317,15 +350,29 @@ async function install(dmg: string) {
 }
 
 try {
-  if (values.rollback !== undefined) await rollback(values.rollback);
-  else if (positionals.length === 1) await install(NodePath.resolve(positionals[0]!));
-  else fail("usage: install-upgrade-build.ts <upgrade DMG> | --rollback <backup dir>");
+  // A rollback is the owner's own recovery from a failed install, so it needs no reason; it
+  // still takes the lock, so it cannot run under an install, and is logged.
+  await withInstallLock(LOCK_PATH, async () => {
+    if (values.rollback !== undefined) {
+      recordInstall(GUARD_LOG, { outcome: "rollback", backup: values.rollback });
+      await rollback(values.rollback);
+    } else if (positionals.length === 1) await install(NodePath.resolve(positionals[0]!));
+    else
+      fail(
+        'usage: install-upgrade-build.ts [--override "<reason>"] <upgrade DMG> | --rollback <backup dir>',
+      );
+  });
 } catch (error) {
+  if (error instanceof InstallRefusedError) {
+    console.error(`install-upgrade-build: ${error.message}`);
+    // Nothing was quit or changed, so there is nothing to reopen or clean up.
+    process.exit(1);
+  }
   if (!(error instanceof InstallError)) throw error;
   console.error(`install-upgrade-build: ${error.message}`);
   process.exitCode = 1;
   // Never leave the owner without T3 because this script gave up after quitting it.
-  NodeFS.rmSync(NodePath.join("/Applications", `${APP_NAME}.installing`), {
+  NodeFS.rmSync(NodePath.join(APPLICATIONS_DIR, `${APP_NAME}.installing`), {
     recursive: true,
     force: true,
   });
