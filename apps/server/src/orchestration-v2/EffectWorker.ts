@@ -69,6 +69,17 @@ function isNonRetryableProviderTurnControlFailure(effectType: string, errorText:
   );
 }
 
+/**
+ * A steer writes text into a live turn, so a timeout, hang, refusal, or
+ * unsupported reply must not be retried; reconcile decides after one attempt.
+ * Interrupt, start, and restart keep their existing retry policy.
+ */
+function isNeverBlindlyRetriedProviderCall(
+  effectType: EffectOutbox.OrchestrationEffectV2["request"]["type"],
+): boolean {
+  return effectType === "provider-turn.steer";
+}
+
 // Keep an owner for starting runs when persistence or restart cleanup fails.
 const ownsStartingRun = (request: EffectOutbox.OrchestrationEffectV2["request"]) =>
   request.type === "provider-turn.start" ||
@@ -1076,7 +1087,9 @@ export const layerWithOptions = (
               : launchSlot;
           const execution = executor
             .execute(effect, {
-              willRetry: effect.attemptCount < maxAttempts,
+              willRetry:
+                effect.attemptCount < maxAttempts &&
+                !isNeverBlindlyRetriedProviderCall(effect.request.type),
               ...(slot && { launchSlot: slot }),
             })
             .pipe(boundExecution(effect), Effect.as("executed" as const));
@@ -1102,7 +1115,12 @@ export const layerWithOptions = (
           }
 
           const error = Cause.pretty(exit.cause);
-          const nonRetryable = isNonRetryableProviderTurnControlFailure(effect.request.type, error);
+          const interruptAlreadySettled = isNonRetryableProviderTurnControlFailure(
+            effect.request.type,
+            error,
+          );
+          const neverRetry = isNeverBlindlyRetriedProviderCall(effect.request.type);
+          const nonRetryable = interruptAlreadySettled || neverRetry;
           if (effect.request.type !== "provider-runtime.continue") {
             yield* Effect.logWarning("Orchestration effect execution failed", {
               effectId: effect.id,
@@ -1123,12 +1141,13 @@ export const layerWithOptions = (
               willRetry: effect.attemptCount < maxAttempts,
             });
           }
-          const updated = nonRetryable
+          const updated = interruptAlreadySettled
             ? yield* outbox
                 .succeed({ effectId: effect.id, workerId })
                 .pipe(Effect.onError((cause) => terminalizeClaim(effect, cause)))
-            : effect.attemptCount >= maxAttempts &&
-                (!ownsStartingRun(effect.request) || cannotSettleRun(exit.cause))
+            : neverRetry ||
+                (effect.attemptCount >= maxAttempts &&
+                  (!ownsStartingRun(effect.request) || cannotSettleRun(exit.cause)))
               ? yield* outbox
                   .fail({ effectId: effect.id, workerId, error })
                   .pipe(Effect.onError((cause) => terminalizeClaim(effect, cause)))

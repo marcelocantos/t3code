@@ -1149,7 +1149,6 @@ it.live.each(owed)("delivers an edit after %s", (ending) =>
       Effect.provide(
         ProviderReplayHarness.layerWithRegistry({ name: `message-edit-owed-${slug}` }, registry, {
           runEffectWorker: false,
-          ...(steering && (refused || hangs) ? { effectWorker: { maxAttempts: 1 } } : {}),
           wrapWorkerDispatch: (dispatch) => (command) => {
             if (command.type === "message.delivery.reconcile" && blockReconcile) {
               return Deferred.succeed(reconcileEntered, undefined).pipe(
