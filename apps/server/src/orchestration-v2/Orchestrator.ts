@@ -13113,10 +13113,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         payload: { ...turnItem, status: "failed", updatedAt: now },
       });
     }
-    if (message.providerDelivery?.sending === true) {
-      const { sending: _sending, ...settled } = message.providerDelivery;
-      yield* emitDeliveryUpdate(events, command, message, settled, now);
-    }
   });
 
   /** Sends one note from the text the agent holds to the current text, and records it. */
