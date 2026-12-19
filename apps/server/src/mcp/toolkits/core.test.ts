@@ -2,7 +2,7 @@ import * as AssetSigner from "../../assets/AssetSigner.ts";
 import * as DocumentText from "../../provider/DocumentText.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { expect, it } from "@effect/vitest";
+import { describe, expect, it } from "@effect/vitest";
 import {
   DEFAULT_SERVER_SETTINGS,
   ChatImageAttachment,
@@ -1708,6 +1708,153 @@ it.effect.each([
         Layer.provide(NodeCrypto.layer),
       ),
     ),
+  );
+});
+
+describe("t3_thread_send_attachments clientRequestId", () => {
+  const stored = ChatImageAttachment.make({
+    type: "image",
+    id: "owned-image",
+    name: "original.png",
+    mimeType: "image/png",
+    sizeBytes: 12,
+  });
+  // A pending upload whose bytes are gone, as after a discard or the 24-hour sweep.
+  const gonePending = ChatImageAttachment.make({
+    type: "image",
+    id: "pending-11111111-2222-4333-8444-555555555555-png",
+    name: "gone.png",
+    mimeType: "image/png",
+    sizeBytes: 4,
+  });
+  const run = (
+    calls: ReadonlyArray<Record<string, unknown>>,
+    options: { readonly withReceipt?: boolean } = {},
+  ) => {
+    const sent: Array<{
+      commandId: string;
+      messageId: string;
+      attachments: ReadonlyArray<unknown>;
+    }> = [];
+    const receipts = new Map<string, string>();
+    return Effect.gen(function* () {
+      const server = yield* McpServer.McpServer;
+      const results: Array<{ messageId: string; runId: string }> = [];
+      for (const args of calls) {
+        const result = yield* server
+          .callTool({
+            name: "t3_thread_send_attachments",
+            arguments: { threadId: sendTargetId, message: "See the file.", ...args },
+          })
+          .pipe(
+            Effect.provideService(McpInvocationContext.McpInvocationContext, scope),
+            Effect.provideService(McpSchema.McpServerClient, client),
+          );
+        expect(result.isError).toBe(false);
+        results.push(result.structuredContent as { messageId: string; runId: string });
+      }
+      return { results, sent, receipts };
+    }).pipe(
+      Effect.provide(
+        McpHttpServer.layerAttachmentToolkit.pipe(
+          Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+          Layer.provide(
+            Layer.mock(ThreadManagement.ThreadManagementService)({
+              getThreadShell: (id) => Effect.succeed(McpToolAccessTestkit.liveThreadShell(id)),
+              getProjectThreadRecords: () =>
+                Effect.succeed({
+                  ...McpToolAccessTestkit.idleThreadProjection(
+                    McpToolAccessTestkit.liveThreadShell(sendTargetId),
+                  ),
+                  messages: [{ attachments: [stored] }],
+                } as never),
+              hasReceipt: (commandId) =>
+                Effect.succeed(options.withReceipt === true || receipts.has(commandId)),
+              sendToThread: (input) =>
+                Effect.sync(() => {
+                  sent.push({
+                    commandId: input.commandId,
+                    messageId: input.messageId,
+                    attachments: input.attachments,
+                  });
+                  // Like the orchestrator, a known command id replays the first answer.
+                  const first = receipts.get(input.commandId) ?? input.messageId;
+                  receipts.set(input.commandId, first);
+                  return {
+                    run: { id: `run-for-${first}`, status: "running" },
+                    message: { id: first, attachments: [stored] },
+                    delivery: "started",
+                  } as never;
+                }),
+            }),
+          ),
+          Layer.provide(AssetSigner.layer.pipe(Layer.provideMerge(ServerSecretStore.layer))),
+          Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-mcp-attachment-" })),
+          Layer.provide(
+            DocumentText.layer.pipe(
+              Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+            ),
+          ),
+          Layer.provide(NodeCrypto.layer),
+        ),
+      ),
+    );
+  };
+
+  it.effect("a keyed picture send lands with the id form of a keyed text send", () =>
+    Effect.gen(function* () {
+      const { results, sent } = yield* run([{ attachments: [stored], clientRequestId: "pad-1" }]);
+      expect(results[0]?.messageId).toBe("message:mcp:mcp-core-session:thread-send:pad-1");
+      expect(sent).toMatchObject([
+        {
+          commandId: "command:mcp:mcp-core-session:thread-send:pad-1",
+          messageId: "message:mcp:mcp-core-session:thread-send:pad-1",
+        },
+      ]);
+    }),
+  );
+
+  it.effect("a retry with the same key returns the first message without a duplicate", () =>
+    Effect.gen(function* () {
+      const { results, sent, receipts } = yield* run([
+        { attachments: [stored], clientRequestId: "pad-2" },
+        { attachments: [stored], clientRequestId: "pad-2" },
+      ]);
+      expect(results[1]).toEqual(results[0]);
+      expect(new Set(sent.map((entry) => entry.commandId)).size).toBe(1);
+      expect(new Set(sent.map((entry) => entry.messageId)).size).toBe(1);
+      expect(receipts.size).toBe(1);
+    }),
+  );
+
+  it.effect("a different key is a different message", () =>
+    Effect.gen(function* () {
+      const { results } = yield* run([
+        { attachments: [stored], clientRequestId: "pad-3" },
+        { attachments: [stored], clientRequestId: "pad-4" },
+      ]);
+      expect(results[1]?.messageId).not.toBe(results[0]?.messageId);
+    }),
+  );
+
+  it.effect("a retry of an accepted send succeeds after its pending uploads are gone", () =>
+    Effect.gen(function* () {
+      const { results, sent } = yield* run(
+        [{ attachments: [gonePending], clientRequestId: "pad-5" }],
+        { withReceipt: true },
+      );
+      expect(results[0]?.messageId).toBe("message:mcp:mcp-core-session:thread-send:pad-5");
+      expect(sent).toHaveLength(1);
+    }),
+  );
+
+  it.effect("an unkeyed send keeps its random id", () =>
+    Effect.gen(function* () {
+      const { results, sent } = yield* run([{ attachments: [stored] }, { attachments: [stored] }]);
+      expect(results[0]?.messageId).toMatch(/^mcp:[0-9a-f-]{36}$/);
+      expect(results[1]?.messageId).not.toBe(results[0]?.messageId);
+      expect(new Set(sent.map((entry) => entry.commandId)).size).toBe(2);
+    }),
   );
 });
 

@@ -12,7 +12,12 @@ import * as Upload from "../../../assets/AttachmentUpload.ts";
 import * as Claims from "../../../orchestration-v2/AttachmentClaims.ts";
 import * as ThreadMessageIntake from "../../../orchestration-v2/ThreadMessageIntake.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
-import { isThreadManagementError, threadManagementFailure } from "../../OrchestratorMcpService.ts";
+import {
+  isThreadManagementError,
+  stableCommandId,
+  stableOperationMessageId,
+  threadManagementFailure,
+} from "../../OrchestratorMcpService.ts";
 import { dispatchFailure, newCommandId, readThread, unavailable } from "../../threadAccess.ts";
 import { AttachmentToolkit } from "./tools.ts";
 
@@ -89,7 +94,9 @@ export const layer = McpToolAccess.toLayer(
         (input) => [input.threadId],
         (input) =>
           Effect.gen(function* () {
-            const { caller, projection } = yield* readThread(input.threadId, ["messages"]);
+            const { caller, projection, scope, threads } = yield* readThread(input.threadId, [
+              "messages",
+            ]);
             if (projection.thread.archivedAt !== null)
               return yield* new OrchestratorMcpFailure({
                 code: "invalid_request",
@@ -99,20 +106,44 @@ export const layer = McpToolAccess.toLayer(
               input.attachments,
               projection.messages.flatMap((message) => message.attachments),
             );
-            const commandId = yield* newCommandId();
-            const messageId = MessageId.make(commandId);
-            const result = yield* ThreadMessageIntake.sendToThread({
+            // A key makes the ids the same as `t3_thread_send`'s, so a retry names the first message.
+            // Without one each call is a new message, as before.
+            const commandId =
+              input.clientRequestId === undefined
+                ? yield* newCommandId()
+                : stableCommandId({
+                    scope,
+                    requestKey: input.clientRequestId,
+                    operation: "thread-send",
+                  });
+            const messageId =
+              input.clientRequestId === undefined
+                ? MessageId.make(commandId)
+                : stableOperationMessageId({
+                    scope,
+                    requestKey: input.clientRequestId,
+                    operation: "thread-send",
+                  });
+            const message = {
               projectId: projection.thread.projectId,
               threadId: projection.thread.id,
               commandId,
               messageId,
               ...(caller === undefined ? {} : { senderThreadId: caller.id }),
               text: input.message ?? "",
-              attachments,
               mode: "auto",
               createdBy: "agent",
               creationSource: "mcp",
-            }).pipe(
+            } as const;
+            // An accepted command replays its first answer whatever it now carries. Claiming again would
+            // fail once the first attempt's pending uploads are swept, and would only copy files to discard.
+            const replay =
+              input.clientRequestId !== undefined && (yield* threads.hasReceipt(commandId));
+            const result = yield* (
+              replay
+                ? threads.sendToThread({ ...message, attachments: [] })
+                : ThreadMessageIntake.sendToThread({ ...message, attachments })
+            ).pipe(
               Effect.mapError((error) =>
                 error._tag === "AttachmentClaimError"
                   ? new OrchestratorMcpFailure({
