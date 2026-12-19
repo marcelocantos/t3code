@@ -14750,6 +14750,42 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     yield* carryDelivery(command, message, delivery, !received, events, effects, now);
   });
 
+  /** The owner sees a steer that never arrived, on the message itself. */
+  const markUndelivered = Effect.fn("Orchestrator.markUndelivered")(function* (
+    command: OrchestrationV2ServerCommand,
+    message: OrchestrationV2ConversationMessage,
+    events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
+    now: DateTime.Utc,
+  ) {
+    const { turnItems, runs } = yield* loadProjectionForCommand(command, ["turnItems", "runs"], {
+      turnItemTypes: ["user_message"],
+      ...(message.runId === null ? {} : { runIds: [message.runId] }),
+    });
+    const turnItem = turnItems.find(
+      (candidate) => candidate.type === "user_message" && candidate.messageId === message.id,
+    );
+    const run =
+      message.runId === null ? undefined : runs.find((candidate) => candidate.id === message.runId);
+    if (turnItem?.type === "user_message" && turnItem.status !== "failed") {
+      yield* emit(
+        events,
+        command,
+      )({
+        type: "turn-item.updated",
+        threadId: commandThreadId(command),
+        ...(message.runId === null ? {} : { runId: message.runId }),
+        ...(message.nodeId === null ? {} : { nodeId: message.nodeId }),
+        ...(run === undefined ? {} : { providerInstanceId: run.providerInstanceId }),
+        occurredAt: now,
+        payload: { ...turnItem, status: "failed", updatedAt: now },
+      });
+    }
+    if (message.providerDelivery?.sending === true) {
+      const { sending: _sending, ...settled } = message.providerDelivery;
+      yield* emitDeliveryUpdate(events, command, message, settled, now);
+    }
+  });
+
   /** Sends one note from the text the agent holds to the current text, and records it. */
   const carryDelivery = Effect.fn("Orchestrator.carryDelivery")(function* (
     command: OrchestrationV2ServerCommand,
@@ -14762,6 +14798,34 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   ) {
     const { sending: _sending, ...settled } = delivery;
     if (message.text === delivery.text) {
+      // A matching record is not proof the provider took the text. When the
+      // call failed without that proof, send the current text or show the miss.
+      if (full && delivery.sending === true) {
+        if (message.editRevision !== undefined) {
+          const thread = yield* loadProjectionForCommand(command, ["messages"], {
+            messageRoles: ["user"],
+          });
+          yield* dispatchEditNote(
+            command.commandId,
+            message,
+            delivery.text,
+            thread.messages,
+            events,
+            effects,
+            true,
+          );
+          yield* emitDeliveryUpdate(
+            events,
+            command,
+            message,
+            { ...settled, revisionId: message.editRevision.id, text: message.text },
+            now,
+          );
+          return;
+        }
+        yield* markUndelivered(command, message, events, now);
+        return;
+      }
       // Nothing to carry. An unsettled call with no evidence stays unknown.
       if (!full && delivery.sending === true) {
         yield* emitDeliveryUpdate(events, command, message, settled, now);
@@ -14818,7 +14882,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     full = false,
   ) {
     const revision = message.editRevision;
-    if (revision === undefined || was === message.text) return;
+    if (revision === undefined || (was === message.text && !full)) return;
     const noteId = MessageId.make(`${revision.id}:note`);
     if (messages.some((candidate) => candidate.id === noteId)) return;
     const ownerMessages = messages.filter(

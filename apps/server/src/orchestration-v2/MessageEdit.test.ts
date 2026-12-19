@@ -1092,7 +1092,20 @@ it.live.each(owed)("delivers an edit after %s", (ending) =>
         assert.deepEqual(deliveries, [red, redToBlue]);
         return;
       }
-      yield* worker.drain();
+      if (refused) {
+        const daemon = yield* EffectWorker.runDaemon.pipe(Effect.forkScoped);
+        const steerRows = yield* outbox.listByCommandId(
+          CommandId.make(`command:owed:steer:${slug}`),
+        );
+        yield* Effect.forEach(
+          steerRows.filter((row) => row.request.type === "provider-turn.steer"),
+          (row) => outbox.awaitSettled(row.id),
+          { discard: true },
+        );
+        yield* Fiber.interrupt(daemon);
+      } else {
+        yield* worker.drain();
+      }
       armed = false;
       if (unrecorded || refused) {
         assert.deepEqual(deliveries, unrecorded ? [...lead, red] : lead);
@@ -1176,6 +1189,217 @@ it.live.each(owed)("delivers an edit after %s", (ending) =>
             }
             return dispatch(command);
           },
+        }),
+      ),
+    );
+  }),
+);
+
+// Reviewer probes: a never-edited steer that fails once must still arrive, and an
+// edit that lands before the steer runs must still reach the agent after one failure.
+it.live.each([
+  "an ordinary steer that fails once then works",
+  "an edit before the steer runs, then one failure",
+] as const)("%s still reaches the agent once", (probe) =>
+  Effect.gen(function* () {
+    const editedBeforeRun = probe === "an edit before the steer runs, then one failure";
+    const slug = probe.replace(/[^a-z]+/g, "-");
+    const threadId = ThreadId.make(`thread:probe:${slug}`);
+    const messageId = MessageId.make(`message:probe:${slug}`);
+    const steerId = MessageId.make(`message:probe:${slug}:steer`);
+    const deliveries: string[] = [];
+    let steerAttempts = 0;
+    const registry = ProviderAdapterRegistry.layerSingle({
+      ...adapter,
+      openSession: (input) =>
+        Effect.gen(function* () {
+          const queue = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent>();
+          const now = yield* DateTime.now;
+          return {
+            instanceId,
+            driver,
+            providerSessionId: input.providerSessionId,
+            providerSession: {
+              id: input.providerSessionId,
+              driver,
+              providerInstanceId: instanceId,
+              status: "ready",
+              cwd: input.runtimePolicy.cwd ?? "/fallback",
+              model: input.modelSelection.model,
+              capabilities: CodexProviderCapabilities,
+              createdAt: now,
+              updatedAt: now,
+              lastError: null,
+            },
+            events: Stream.fromQueue(queue),
+            ensureThread: ({ threadId: appThreadId }) =>
+              Effect.succeed({
+                id: ProviderThreadId.make(`provider-thread:${appThreadId}`),
+                driver,
+                providerInstanceId: instanceId,
+                providerSessionId: input.providerSessionId,
+                appThreadId,
+                ownerNodeId: null,
+                nativeThreadRef: { driver, nativeId: String(appThreadId), strength: "strong" },
+                nativeConversationHeadRef: null,
+                status: "idle",
+                firstRunOrdinal: null,
+                lastRunOrdinal: null,
+                handoffIds: [],
+                forkedFrom: null,
+                createdAt: now,
+                updatedAt: now,
+              }),
+            resumeThread: ({ providerThread }) => Effect.succeed(providerThread),
+            startTurn: (turn) =>
+              Effect.gen(function* () {
+                deliveries.push(turn.message.text);
+                const startedAt = yield* DateTime.now;
+                yield* Queue.offer(queue, {
+                  type: "provider_turn.updated",
+                  driver,
+                  providerTurn: {
+                    id: ProviderTurnId.make(`provider-turn:${turn.attemptId}`),
+                    providerThreadId: turn.providerThread.id,
+                    nodeId: turn.rootNodeId,
+                    runAttemptId: turn.attemptId,
+                    nativeTurnRef: {
+                      driver,
+                      nativeId: String(turn.attemptId),
+                      strength: "strong",
+                    },
+                    ordinal: turn.providerTurnOrdinal,
+                    status: "running",
+                    startedAt,
+                    completedAt: null,
+                  },
+                });
+              }),
+            steerTurn: (turn) =>
+              Effect.gen(function* () {
+                if (turn.message.messageId === steerId) {
+                  steerAttempts += 1;
+                  if (steerAttempts === 1) {
+                    return yield* new ProviderAdapter.ProviderAdapterSteerRunError({
+                      driver,
+                      providerThreadId: turn.providerThread.id,
+                      providerTurnId: turn.providerTurnId,
+                      cause: "transient steer failure",
+                    });
+                  }
+                }
+                deliveries.push(turn.message.text);
+              }),
+            interruptTurn: () => Effect.void,
+            respondToRuntimeRequest: () => Effect.void,
+            readThreadSnapshot: () => Effect.die("unused readThreadSnapshot"),
+            rollbackThread: () => Effect.die("unused rollbackThread"),
+            forkThread: () => Effect.die("unused forkThread"),
+          } satisfies ProviderAdapter.ProviderAdapterSessionRuntime;
+        }),
+    });
+    yield* Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const eventSink = yield* EventSink.EventSinkV2;
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make(`command:probe:create:${slug}`),
+        threadId,
+        projectId: ProjectId.make("project:message-edit"),
+        title: "Edit",
+        modelSelection: { instanceId, model: "gpt-5" },
+        runtimeMode: "approval-required",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        ...authored,
+      });
+      const running = yield* eventSink
+        .stream({
+          threadId,
+          afterSequence: yield* eventSink.latestSequence({ threadId }),
+          eventType: "provider-turn.updated",
+        })
+        .pipe(
+          Stream.filter(
+            ({ event }) =>
+              event.type === "provider-turn.updated" && event.payload.status === "running",
+          ),
+          Stream.take(1),
+          Stream.runDrain,
+          Effect.forkScoped,
+        );
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make(`command:probe:send:${slug}`),
+        threadId,
+        messageId,
+        text: "keep the session open",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+        ...authored,
+      });
+      yield* worker.drain();
+      yield* Fiber.join(running);
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make(`command:probe:steer:${slug}`),
+        threadId,
+        messageId: steerId,
+        text: red,
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+        deliveryIntent: "auto",
+        ...authored,
+      });
+      if (editedBeforeRun) {
+        yield* orchestrator.dispatch({
+          type: "message.edit",
+          commandId: CommandId.make(`command:probe:edit:${slug}`),
+          threadId,
+          messageId: steerId,
+          text: blue,
+          device: "Web",
+          ...authored,
+        });
+      }
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const daemon = yield* EffectWorker.runDaemon.pipe(Effect.forkScoped);
+      const steerRows = yield* outbox.listByCommandId(
+        CommandId.make(`command:probe:steer:${slug}`),
+      );
+      yield* Effect.forEach(
+        steerRows.filter((row) => row.request.type === "provider-turn.steer"),
+        (row) => outbox.awaitSettled(row.id),
+        { discard: true },
+      );
+      if (editedBeforeRun) {
+        const editRows = yield* outbox.listByCommandId(
+          CommandId.make(`command:probe:edit:${slug}`),
+        );
+        yield* Effect.forEach(
+          editRows.filter((row) => row.request.type === "message.delivery.reconcile"),
+          (row) => outbox.awaitSettled(row.id),
+          { discard: true },
+        );
+      }
+      yield* worker.drain();
+      yield* Fiber.interrupt(daemon);
+      const carried = deliveries.filter((text) =>
+        editedBeforeRun ? text.includes("blue") : text === red,
+      );
+      assert.equal(carried.length, 1, `${probe}: the intended text must arrive once`);
+      if (editedBeforeRun) {
+        assert.isFalse(
+          deliveries.includes(red),
+          "the superseded text must not reach the agent after the edit",
+        );
+      }
+    }).pipe(
+      Effect.provide(
+        ProviderReplayHarness.layerWithRegistry({ name: `message-edit-probe-${slug}` }, registry, {
+          runEffectWorker: false,
         }),
       ),
     );

@@ -635,7 +635,7 @@ function UserMessageProjectedStatus({ row }: { row: Extract<TimelineRow, { kind:
   return (
     <div className="me-1 flex items-center gap-1.5">
       <span className="rounded-full border border-destructive/25 bg-destructive/8 px-1.5 py-0.5 text-3xs font-medium text-destructive">
-        {status}
+        {status === "failed" ? <T>Not delivered</T> : status}
       </span>
     </div>
   );
