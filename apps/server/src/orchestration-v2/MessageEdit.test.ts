@@ -1406,6 +1406,219 @@ it.live.each([
   }),
 );
 
+it.live(
+  "steer fails for good (production maxAttempts), message shows Not delivered, owner edits → agent receives the full new text once",
+  () =>
+    Effect.gen(function* () {
+      const threadId = ThreadId.make("thread:steer-undelivered-edit");
+      const messageId = MessageId.make("message:steer-undelivered-edit");
+      const steerId = MessageId.make("message:steer-undelivered-edit:steer");
+      const deliveries: string[] = [];
+      let steerAttempts = 0;
+      const registry = ProviderAdapterRegistry.layerSingle({
+        ...adapter,
+        openSession: (input) =>
+          Effect.gen(function* () {
+            const queue = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+            const now = yield* DateTime.now;
+            return {
+              instanceId,
+              driver,
+              providerSessionId: input.providerSessionId,
+              providerSession: {
+                id: input.providerSessionId,
+                driver,
+                providerInstanceId: instanceId,
+                status: "ready",
+                cwd: input.runtimePolicy.cwd ?? "/fallback",
+                model: input.modelSelection.model,
+                capabilities: CodexProviderCapabilitiesV2,
+                createdAt: now,
+                updatedAt: now,
+                lastError: null,
+              },
+              events: Stream.fromQueue(queue),
+              ensureThread: ({ threadId: appThreadId }) =>
+                Effect.succeed({
+                  id: ProviderThreadId.make(`provider-thread:${appThreadId}`),
+                  driver,
+                  providerInstanceId: instanceId,
+                  providerSessionId: input.providerSessionId,
+                  appThreadId,
+                  ownerNodeId: null,
+                  nativeThreadRef: { driver, nativeId: String(appThreadId), strength: "strong" },
+                  nativeConversationHeadRef: null,
+                  status: "idle",
+                  firstRunOrdinal: null,
+                  lastRunOrdinal: null,
+                  handoffIds: [],
+                  forkedFrom: null,
+                  createdAt: now,
+                  updatedAt: now,
+                }),
+              resumeThread: ({ providerThread }) => Effect.succeed(providerThread),
+              startTurn: (turn) =>
+                Effect.gen(function* () {
+                  deliveries.push(turn.message.text);
+                  const startedAt = yield* DateTime.now;
+                  yield* Queue.offer(queue, {
+                    type: "provider_turn.updated",
+                    driver,
+                    providerTurn: {
+                      id: ProviderTurnId.make(`provider-turn:${turn.attemptId}`),
+                      providerThreadId: turn.providerThread.id,
+                      nodeId: turn.rootNodeId,
+                      runAttemptId: turn.attemptId,
+                      nativeTurnRef: {
+                        driver,
+                        nativeId: String(turn.attemptId),
+                        strength: "strong",
+                      },
+                      ordinal: turn.providerTurnOrdinal,
+                      status: "running",
+                      startedAt,
+                      completedAt: null,
+                    },
+                  });
+                }),
+              steerTurn: (turn) =>
+                Effect.gen(function* () {
+                  if (turn.message.messageId === steerId) {
+                    steerAttempts += 1;
+                    return yield* new ProviderAdapter.ProviderAdapterSteerRunError({
+                      driver,
+                      providerThreadId: turn.providerThread.id,
+                      providerTurnId: turn.providerTurnId,
+                      cause: "steer failed for good",
+                    });
+                  }
+                  deliveries.push(turn.message.text);
+                }),
+              interruptTurn: () => Effect.void,
+              respondToRuntimeRequest: () => Effect.void,
+              readThreadSnapshot: () => Effect.die("unused readThreadSnapshot"),
+              rollbackThread: () => Effect.die("unused rollbackThread"),
+              forkThread: () => Effect.die("unused forkThread"),
+            } satisfies ProviderAdapter.ProviderAdapterV2SessionRuntime;
+          }),
+      });
+      yield* Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        const eventSink = yield* EventSink.EventSinkV2;
+        const outbox = yield* EffectOutbox.EffectOutboxV2;
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          commandId: CommandId.make("command:steer-undelivered-edit:create"),
+          threadId,
+          projectId: ProjectId.make("project:message-edit"),
+          title: "Edit",
+          modelSelection: { instanceId, model: "gpt-5" },
+          runtimeMode: "approval-required",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+          ...authored,
+        });
+        const running = yield* eventSink
+          .stream({
+            threadId,
+            afterSequence: yield* eventSink.latestSequence({ threadId }),
+            eventType: "provider-turn.updated",
+          })
+          .pipe(
+            Stream.filter(
+              ({ event }) =>
+                event.type === "provider-turn.updated" && event.payload.status === "running",
+            ),
+            Stream.take(1),
+            Stream.runDrain,
+            Effect.forkScoped,
+          );
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("command:steer-undelivered-edit:send"),
+          threadId,
+          messageId,
+          text: "keep the session open",
+          attachments: [],
+          dispatchMode: { type: "start_immediately" },
+          ...authored,
+        });
+        yield* worker.drain();
+        yield* Fiber.join(running);
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("command:steer-undelivered-edit:steer"),
+          threadId,
+          messageId: steerId,
+          text: red,
+          attachments: [],
+          dispatchMode: { type: "start_immediately" },
+          deliveryIntent: "auto",
+          ...authored,
+        });
+        const daemon = yield* EffectWorker.runDaemon.pipe(Effect.forkScoped);
+        const steerRows = yield* outbox.listByCommandId(
+          CommandId.make("command:steer-undelivered-edit:steer"),
+        );
+        yield* Effect.forEach(
+          steerRows.filter((row) => row.request.type === "provider-turn.steer"),
+          (row) => outbox.awaitSettled(row.id),
+          { discard: true },
+        );
+        const undelivered = () =>
+          orchestrator
+            .getThreadProjection(threadId)
+            .pipe(
+              Effect.map((projection) =>
+                projection.turnItems.find(
+                  (item) => item.type === "user_message" && item.messageId === steerId,
+                ),
+              ),
+            );
+        yield* undelivered().pipe(Effect.repeat({ until: (item) => item?.status === "failed" }));
+        yield* worker.drain();
+        yield* Fiber.interrupt(daemon);
+        assert.equal(steerAttempts, 5, "production maxAttempts must exhaust before giving up");
+        assert.equal((yield* undelivered())?.status, "failed", "the owner must see Not delivered");
+        assert.isFalse(
+          deliveries.includes(red),
+          "the failed steer must not have reached the agent",
+        );
+        yield* orchestrator.dispatch({
+          type: "message.edit",
+          commandId: CommandId.make("command:steer-undelivered-edit:edit"),
+          threadId,
+          messageId: steerId,
+          text: blue,
+          device: "Web",
+          ...authored,
+        });
+        yield* worker.drain();
+        const carried = deliveries.filter((text) => text.includes("blue"));
+        assert.equal(carried.length, 1, "the agent must receive the edited text once");
+        assert.equal(
+          carried[0],
+          redToBlueInFull,
+          "an edit after Not delivered must carry the full new text, not a word diff",
+        );
+        assert.isFalse(
+          deliveries.includes(redToBlue),
+          "a cut-off word diff would mean the failed steer was treated as received",
+        );
+      }).pipe(
+        Effect.provide(
+          ProviderReplayHarness.layerWithRegistry(
+            { name: "message-edit-steer-undelivered-edit" },
+            registry,
+            { runEffectWorker: false },
+          ),
+        ),
+      );
+    }),
+);
+
 it.layer(layerTest)("message.edit", (it) => {
   it.effect("keeps the original and saves the new text before any provider delivery", () =>
     Effect.gen(function* () {
