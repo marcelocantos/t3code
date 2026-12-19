@@ -77,6 +77,8 @@ export interface ProviderTurnControlServiceV2Shape {
     readonly modelSelection?: ModelSelection;
     /** Records, around the adapter call, which revision of an editable message it carries. */
     readonly deliveryGuard?: MessageDeliveryGuard;
+    /** The delivery-record key for this steer effect, so a retry can see an earlier accept. */
+    readonly deliveryKey?: string;
   }) => Effect.Effect<void, ProviderTurnControlError>;
   /** Best effort: a turn that ended or moved sessions picks the selection up when it next starts. */
   readonly applyModelSelection: (input: {
@@ -451,6 +453,14 @@ export const layer: Layer.Layer<
               providerTurnId: input.providerTurnId,
               cause: "The persisted steering message or target run is missing.",
             });
+          }
+          // A retry of this same steer after the provider already took the text must not send it again.
+          if (
+            input.deliveryKey !== undefined &&
+            message.providerDelivery?.key === input.deliveryKey &&
+            message.providerDelivery.sending !== true
+          ) {
+            return;
           }
           const appContext = yield* McpAppModelContext.forProvider(
             mcpAppModelContext,

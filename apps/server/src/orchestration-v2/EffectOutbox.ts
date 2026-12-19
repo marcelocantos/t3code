@@ -248,6 +248,11 @@ export interface EffectOutboxV2Shape {
     readonly messageId: MessageId;
     readonly runId?: RunId;
   }) => Effect.Effect<boolean, EffectOutboxError>;
+  /** Whether a reconcile is already waiting to carry this message after the current call. */
+  readonly hasPendingDeliveryReconcile: (input: {
+    readonly threadId: ThreadId;
+    readonly messageId: MessageId;
+  }) => Effect.Effect<boolean, EffectOutboxError>;
   readonly cancelUnsettled: (input: {
     readonly threadId: ThreadId;
     readonly effectTypes: ReadonlyArray<OrchestrationEffectRequestV2["type"]>;
@@ -535,6 +540,23 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
           Effect.map((rows) => rows.length > 0),
           Effect.mapError(
             (cause) => new EffectOutboxError({ operation: "has-unsettled-carrier", cause }),
+          ),
+        ),
+      hasPendingDeliveryReconcile: ({ threadId, messageId }) =>
+        sql<{ readonly found: number }>`
+          SELECT 1 AS found
+          FROM orchestration_v2_effect_outbox
+          WHERE thread_id = ${threadId}
+            AND status IN ('pending', 'running')
+            AND effect_type = 'message.delivery.reconcile'
+            AND json_extract(payload_json, '$.messageId') = ${messageId}
+          LIMIT 1
+        `.pipe(
+          NodeSqliteClient.readOnly,
+          Effect.map((rows) => rows.length > 0),
+          Effect.mapError(
+            (cause) =>
+              new EffectOutboxError({ operation: "has-pending-delivery-reconcile", cause }),
           ),
         ),
       cancelUnsettled: Effect.fn("EffectOutbox.cancelUnsettled")(

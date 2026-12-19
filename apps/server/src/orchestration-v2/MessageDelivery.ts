@@ -41,6 +41,21 @@ class MessageDeliveryDeadlineExceeded {
   }
 }
 
+const mentionsDeadline = (value: unknown): boolean => {
+  if (value instanceof MessageDeliveryDeadlineExceeded) return true;
+  if (typeof value === "string") return value.includes("The provider did not answer within");
+  if (typeof value !== "object" || value === null) return false;
+  if (Predicate.hasProperty(value, "message") && mentionsDeadline(value.message)) return true;
+  if (Predicate.hasProperty(value, "cause") && mentionsDeadline(value.cause)) return true;
+  return false;
+};
+
+/** True when the provider never answered, so a retry could duplicate a delivery it already took. */
+export const isUnknownDeliveryOutcome = (cause: unknown): boolean =>
+  mentionsDeadline(cause) ||
+  (Predicate.hasProperty(cause, "error") && mentionsDeadline(cause.error)) ||
+  (Predicate.hasProperty(cause, "cause") && mentionsDeadline(cause.cause));
+
 const revisionChanged = (error: unknown): MessageRevisionChanged | undefined =>
   Predicate.hasProperty(error, "cause") && error.cause instanceof MessageRevisionChanged
     ? error.cause

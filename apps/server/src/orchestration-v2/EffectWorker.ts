@@ -67,15 +67,27 @@ function isNonRetryableProviderTurnControlFailure(effectType: string, errorText:
 }
 
 /**
- * A steer writes text into a live turn, so a timeout, hang, refusal, or
- * unsupported reply must not be retried; reconcile decides after one attempt.
- * Interrupt, start, and restart keep their existing retry policy.
+ * A steer writes text into a live turn. Give up at once only when the provider
+ * may already hold the text, or when a pending reconcile will carry it.
+ * Definite failures of an un-edited message keep the ordinary retry policy.
  */
-function isNeverBlindlyRetriedProviderCall(
-  effectType: EffectOutbox.OrchestrationEffectV2["request"]["type"],
-): boolean {
-  return effectType === "provider-turn.steer";
-}
+const steerMustNotRetry = Effect.fn("steerMustNotRetry")(function* (
+  effect: EffectOutbox.OrchestrationEffectV2,
+  cause: Cause.Cause<unknown>,
+  outbox: EffectOutbox.EffectOutboxV2Shape,
+) {
+  if (effect.request.type !== "provider-turn.steer") return false;
+  if (
+    MessageDelivery.isUnknownDeliveryOutcome(cause) ||
+    MessageDelivery.isUnknownDeliveryOutcome(Cause.pretty(cause))
+  ) {
+    return true;
+  }
+  return yield* outbox.hasPendingDeliveryReconcile({
+    threadId: effect.threadId,
+    messageId: effect.request.messageId,
+  });
+});
 
 // Keep an owner for starting runs when persistence or restart cleanup fails.
 const ownsStartingRun = (effectType: EffectOutbox.OrchestrationEffectV2["request"]["type"]) =>
@@ -369,6 +381,7 @@ export const layerExecutor: Layer.Layer<
                   ? {}
                   : { modelSelection: effect.request.modelSelection }),
                 deliveryGuard: deliveryGuard(effect.threadId, `steer:${effect.id}`),
+                deliveryKey: `steer:${effect.id}`,
               })
               .pipe(
                 Effect.tap(() =>
@@ -1010,11 +1023,7 @@ export const layerWithOptions = (
           if (cancelledBeforeExecution) return true;
 
           const execution = executor
-            .execute(effect, {
-              willRetry:
-                effect.attemptCount < maxAttempts &&
-                !isNeverBlindlyRetriedProviderCall(effect.request.type),
-            })
+            .execute(effect, { willRetry: effect.attemptCount < maxAttempts })
             .pipe(boundExecution(effect), Effect.as("executed" as const));
           const exit = yield* Effect.exit(Effect.raceFirst(execution, cancellation)).pipe(
             Effect.ensuring(outbox.clearCancellation(effect.id)),
@@ -1042,7 +1051,7 @@ export const layerWithOptions = (
             effect.request.type,
             error,
           );
-          const neverRetry = isNeverBlindlyRetriedProviderCall(effect.request.type);
+          const neverRetry = yield* steerMustNotRetry(effect, exit.cause, outbox);
           const nonRetryable = interruptAlreadySettled || neverRetry;
           yield* Effect.logWarning("Orchestration effect execution failed", {
             effectId: effect.id,
@@ -1051,13 +1060,15 @@ export const layerWithOptions = (
             nonRetryable,
             error,
           });
+          const giveUp =
+            neverRetry ||
+            (effect.attemptCount >= maxAttempts &&
+              (!ownsStartingRun(effect.request.type) || cannotSettleRun(exit.cause)));
           const updated = interruptAlreadySettled
             ? yield* outbox
                 .succeed({ effectId: effect.id, workerId })
                 .pipe(Effect.onError((cause) => terminalizeClaim(effect, cause)))
-            : neverRetry ||
-                (effect.attemptCount >= maxAttempts &&
-                  (!ownsStartingRun(effect.request.type) || cannotSettleRun(exit.cause)))
+            : giveUp
               ? yield* outbox
                   .fail({ effectId: effect.id, workerId, error })
                   .pipe(Effect.onError((cause) => terminalizeClaim(effect, cause)))
@@ -1069,6 +1080,31 @@ export const layerWithOptions = (
                     delayMs: Math.min(30_000, 100 * 2 ** Math.max(0, effect.attemptCount - 1)),
                   })
                   .pipe(Effect.onError((cause) => requeueClaim(effect, cause)));
+          if (
+            updated &&
+            giveUp &&
+            !interruptAlreadySettled &&
+            effect.request.type === "provider-turn.steer"
+          ) {
+            const alreadyQueued = yield* outbox.hasPendingDeliveryReconcile({
+              threadId: effect.threadId,
+              messageId: effect.request.messageId,
+            });
+            if (!alreadyQueued) {
+              yield* outbox.enqueue([
+                {
+                  id: `effect:message-delivery-reconcile:steer-fail:${effect.id}`,
+                  commandId: effect.commandId,
+                  threadId: effect.threadId,
+                  request: {
+                    type: "message.delivery.reconcile",
+                    messageId: effect.request.messageId,
+                  },
+                },
+              ]);
+              yield* outbox.notifyAvailable();
+            }
+          }
           if (!updated) {
             if (yield* wasCancelled(effect.id)) return true;
             return yield* new OrchestrationEffectWorkerError({

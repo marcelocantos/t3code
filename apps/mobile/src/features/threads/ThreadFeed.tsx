@@ -2613,6 +2613,14 @@ function renderFeedEntry(
                   linked={message.linkedSender !== undefined}
                 />
               ) : null}
+              {message.projectedItem?.item.status === "failed" ? (
+                <Text
+                  accessibilityLabel={m(msg("Not delivered"))}
+                  className="font-t3-medium text-xs text-destructive"
+                >
+                  {m(msg("Not delivered"))}
+                </Text>
+              ) : null}
               {intentBadge ? (
                 <View
                   accessible
