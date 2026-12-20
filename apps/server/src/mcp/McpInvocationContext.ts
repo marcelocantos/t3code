@@ -56,6 +56,8 @@ export interface McpClientCaller {
   readonly senderThread?: OrchestrationV2LinkedSender | undefined;
   /** An outside client's thread links go through this hosted app, as Copy thread's do. */
   readonly hostedAppUrl?: string | undefined;
+  /** Approved for `AuthSecretsAnswerScope`: it may answer agents' secret prompts. */
+  readonly secretsAnswer?: boolean | undefined;
 }
 
 /**
@@ -227,6 +229,13 @@ export const hiddenFromThreads = (): boolean => {
   const fiber = Fiber.getCurrent();
   const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
   return scope?.thread === undefined;
+};
+
+/** `McpSchema.EnabledWhen` for tools only an outside client approved to answer secrets lists. */
+export const hiddenUnlessSecretsAnswer = (): boolean => {
+  const fiber = Fiber.getCurrent();
+  const scope = fiber && Context.getOrUndefined(fiber.context, McpInvocationContext);
+  return scope?.thread === undefined && scope?.client?.secretsAnswer === true;
 };
 
 /** `McpSchema.EnabledWhen` for tools that only serve links, hidden while the beta is off. */

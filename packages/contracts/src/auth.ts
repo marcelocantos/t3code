@@ -48,6 +48,13 @@ export const AuthAccessWriteScope = "access:write" as const;
 export const AuthRelayReadScope = "relay:read" as const;
 export const AuthRelayWriteScope = "relay:write" as const;
 export const AuthRelayConfigureScope = "relay:configure" as const;
+/**
+ * An outside MCP client may answer agents' secret prompts (`t3_secret_request`). Only an MCP
+ * sign-in that asks for it and is approved from a signed-in browser gets it, and nothing implies
+ * it. It is not an environment scope: sessions carry it as a signed claim, so stored sessions
+ * and older servers never see it. Its holder can feed an agent values of its choosing.
+ */
+export const AuthSecretsAnswerScope = "secrets:answer" as const;
 export const AuthEnvironmentScope = Schema.Literals([
   AuthOrchestrationReadScope,
   AuthOrchestrationOperateScope,
@@ -615,6 +622,8 @@ export const AuthMcpAuthorizationRequest = Schema.Struct({
   code_challenge_method: Schema.optionalKey(Schema.String),
   state: Schema.optionalKey(Schema.RedactedFromValue(Schema.String)),
   resource: Schema.optionalKey(Schema.String),
+  /** Space-separated; only `AuthSecretsAnswerScope` changes what may be granted. */
+  scope: Schema.optionalKey(Schema.String),
 });
 export type AuthMcpAuthorizationRequest = typeof AuthMcpAuthorizationRequest.Type;
 
@@ -631,6 +640,8 @@ export const AuthMcpApprovalDetails = Schema.Struct({
   runtimeModeCeiling: Schema.optionalKey(
     Schema.Struct({ organization: Schema.String, maxRuntimeMode: RuntimeMode }),
   ),
+  /** The app asked to answer secret prompts, and this session may grant it. */
+  secretsAnswerRequested: Schema.optionalKey(Schema.Literal(true)),
 });
 export type AuthMcpApprovalDetails = typeof AuthMcpApprovalDetails.Type;
 
@@ -648,6 +659,8 @@ export const AuthMcpApprovalDecision = Schema.Union([
   Schema.TaggedStruct("browser-session", {
     access: AuthMcpClientAccess,
     csrfToken: Schema.String,
+    /** Grants `AuthSecretsAnswerScope`; only when the details offered it. */
+    secretsAnswer: Schema.optionalKey(Schema.Literal(true)),
   }),
 ]);
 export type AuthMcpApprovalDecision = typeof AuthMcpApprovalDecision.Type;

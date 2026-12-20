@@ -96,6 +96,8 @@ import {
 import * as WorktreeHandlers from "./toolkits/worktree/handlers.ts";
 import { WorktreeToolkit } from "./toolkits/worktree/tools.ts";
 import * as WorktreeMcpService from "./WorktreeMcpService.ts";
+import * as SecretRequestHandlers from "./toolkits/secretRequest/handlers.ts";
+import { SECRET_REQUEST_TOOL_NAME, SecretRequestToolkit } from "./toolkits/secretRequest/tools.ts";
 import * as PullRequestsHandlers from "./toolkits/pullRequests/handlers.ts";
 import * as ToolSearchHandlers from "./toolkits/toolSearch/handlers.ts";
 import { ToolSearchToolkit } from "./toolkits/toolSearch/tools.ts";
@@ -406,6 +408,8 @@ const makeMcpAuthMiddleware = Effect.gen(function* () {
     const linkExpiresAt = admitted.client?.linkExpiresAt;
     return yield* httpEffect.pipe(
       Effect.provideService(McpInvocationContext.McpInvocationContext, admitted),
+      // Arguments carry prompts, ids and, for t3_secret_request, secrets: never on a span.
+      Effect.provideService(Toolkit.RecordToolArguments, false),
       Effect.map(normalizeMcpHttpResponse),
       Effect.map((response) => endWithSession(response, request, admitted.client)),
       Effect.map((response) =>
@@ -1287,6 +1291,74 @@ const withToolResultCapture = Effect.fn("McpHttpServer.withToolResultCapture")(f
   return yield* registration.pipe(Effect.provideService(McpServer.McpServer, capturingServer));
 });
 
+const MAX_SECRET_VALUES = 64;
+const MAX_SECRET_VALUE_CHARS = 16_384;
+const SECRET_ANSWER_SHAPE =
+  "answer must be {type: save, values} with one string per field name, or {type: decline}.";
+
+/**
+ * Why a `t3_secret_request` call's `answer` cannot be decoded, without quoting any of it, or
+ * undefined when the toolkit's schema will accept it.
+ */
+const secretAnswerProblem = (payload: unknown): string | undefined => {
+  if (!Predicate.isObject(payload) || !Object.hasOwn(payload, "answer")) return undefined;
+  const answer: unknown = (payload as { readonly answer?: unknown }).answer;
+  if (answer === undefined || answer === null) return undefined;
+  if (!Predicate.isObject(answer) || Array.isArray(answer)) return SECRET_ANSWER_SHAPE;
+  const { type, values } = answer as { readonly type?: unknown; readonly values?: unknown };
+  if (type === "decline") return undefined;
+  if (type !== "save" || !Predicate.isObject(values) || Array.isArray(values)) {
+    return SECRET_ANSWER_SHAPE;
+  }
+  const entries = Object.values(values);
+  if (entries.length > MAX_SECRET_VALUES)
+    return `answer.values takes at most ${MAX_SECRET_VALUES} values.`;
+  for (const value of entries) {
+    if (typeof value !== "string") return SECRET_ANSWER_SHAPE;
+    if (value.length > MAX_SECRET_VALUE_CHARS) {
+      return `Each value in answer.values is at most ${MAX_SECRET_VALUE_CHARS} characters.`;
+    }
+  }
+  return undefined;
+};
+
+/**
+ * `t3_secret_request` answers carry secrets. Their shape is checked here, before the toolkit
+ * decodes them, because a schema error quotes the value it rejects. Arguments are never put on a
+ * span either: the `/mcp` auth middleware keeps `RecordToolArguments` off for the request's span,
+ * and this keeps it off for the toolkit's, which in-process calls reach without that middleware.
+ */
+const withSecretInputRedaction = Effect.fn("McpHttpServer.withSecretInputRedaction")(function* <
+  A,
+  E,
+  R,
+>(registration: Effect.Effect<A, E, R>) {
+  const server = yield* McpServer.McpServer;
+  const guardingServer = McpServer.McpServer.of({
+    ...server,
+    addTool: Effect.fn("McpServer.addTool", { attributes: routineSpan })(function (options) {
+      if (options.tool.name !== SECRET_REQUEST_TOOL_NAME) return server.addTool(options);
+      return server.addTool({
+        ...options,
+        handle: (payload) => {
+          const problem = secretAnswerProblem(payload);
+          return problem === undefined
+            ? options
+                .handle(payload)
+                .pipe(Effect.provideService(Toolkit.RecordToolArguments, false))
+            : Effect.succeed(
+                new McpSchema.CallToolResult({
+                  isError: true,
+                  content: [{ type: "text", text: problem }],
+                }),
+              );
+        },
+      });
+    }),
+  });
+  return yield* registration.pipe(Effect.provideService(McpServer.McpServer, guardingServer));
+});
+
 /** Each tool call gets a span named for its tool; arguments stay out, as they carry prompts and IDs. */
 const withToolSpans = Effect.fn("McpHttpServer.withToolSpans")(function* <A, E, R>(
   registration: Effect.Effect<A, E, R>,
@@ -1400,11 +1472,16 @@ export const toolkitRegistration = <Tools extends Record<string, Tool.Any>, EX, 
   handlers: McpToolAccess.HandlersLayer<Tools, EX, RX>,
 ) =>
   Layer.effectDiscard(
-    withToolAnalytics(
-      withToolResultCapture(
-        withToolSpans(
-          withClientInput(
-            withAdvertisedSchemas(toolkit, McpServer.registerToolkit(decodeAsAdvertised(toolkit))),
+    withSecretInputRedaction(
+      withToolAnalytics(
+        withToolResultCapture(
+          withToolSpans(
+            withClientInput(
+              withAdvertisedSchemas(
+                toolkit,
+                McpServer.registerToolkit(decodeAsAdvertised(toolkit)),
+              ),
+            ),
           ),
         ),
       ),
@@ -1610,6 +1687,12 @@ const layerDeferredListing = McpServer.visibility(
   { global: true },
 );
 
+/** Outside layerTools: only an outside client approved for `secrets:answer` lists it. */
+export const layerSecretRequestToolkit = toolkitRegistration(
+  SecretRequestToolkit,
+  SecretRequestHandlers.layer,
+);
+
 /** Outside layerTools: the clients its budget measures never list `tool_search`. */
 export const layerToolSearch = Layer.mergeAll(
   toolkitRegistration(ToolSearchToolkit, ToolSearchHandlers.layer),
@@ -1678,5 +1761,5 @@ export const layerMilestoneEvents = Layer.effectDiscard(
 );
 
 export const layer = layerMcpTransport(
-  Layer.mergeAll(layerTools, layerToolSearch, layerMilestoneEvents),
+  Layer.mergeAll(layerTools, layerToolSearch, layerSecretRequestToolkit, layerMilestoneEvents),
 );

@@ -13,13 +13,14 @@ import {
   type AuthEnvironmentScope,
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
+  AuthSecretsAnswerScope,
   MCP_PEER_LINK_SOFTWARE_ID,
   mcpClientScopes,
   parseMcpApprovalCode,
   type RuntimeMode,
 } from "@t3tools/contracts";
 import { DEFAULT_HOSTED_APP_URL } from "@t3tools/shared/connectAuth";
-import { encodeOAuthScope } from "@t3tools/shared/oauthScope";
+import { encodeOAuthScope, parseOAuthScope } from "@t3tools/shared/oauthScope";
 import * as Clock from "effect/Clock";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
@@ -48,6 +49,8 @@ import {
 } from "./utils.ts";
 import { requestUrl } from "../requestUrl.ts";
 
+// `AuthSecretsAnswerScope` is left out of `scopes_supported`: older linking environments decode
+// that list strictly, and a client asks for it by name anyway.
 // Request-derived origins support loopback, Tailscale and tunnels.
 // Signed client metadata keeps unauthenticated registration stateless.
 
@@ -187,6 +190,8 @@ export interface AuthorizationRequest {
   readonly state: Redacted.Redacted<string> | undefined;
   readonly resource: string;
   readonly issuer: string;
+  /** The app asked for `AuthSecretsAnswerScope`; never true for a peer link. */
+  readonly secretsAnswerRequested: boolean;
 }
 
 interface PendingCode {
@@ -197,6 +202,7 @@ interface PendingCode {
   readonly codeChallenge: string;
   readonly resource: string;
   readonly access: AuthMcpClientAccess;
+  readonly secretsAnswer: boolean;
   readonly approvedAtRevocationCount: number;
   readonly expiresAtMs: number;
 }
@@ -422,6 +428,9 @@ const make = Effect.gen(function* () {
       state,
       resource: urls.resource,
       issuer: urls.issuer,
+      secretsAnswerRequested:
+        !client.peerLink &&
+        parseOAuthScope(request.scope ?? "")?.includes(AuthSecretsAnswerScope) === true,
     } satisfies AuthorizationRequest;
   });
 
@@ -446,6 +455,7 @@ const make = Effect.gen(function* () {
   const mintCode = Effect.fn("McpOAuth.mintCode")(function* (
     authorization: AuthorizationRequest,
     access: AuthMcpClientAccess,
+    secretsAnswer: boolean,
     approvedAtRevocationCount: number,
   ) {
     const now = yield* Clock.currentTimeMillis;
@@ -460,6 +470,7 @@ const make = Effect.gen(function* () {
         codeChallenge: authorization.codeChallenge,
         resource: authorization.resource,
         access,
+        secretsAnswer,
         approvedAtRevocationCount,
         expiresAtMs: now + AUTHORIZATION_CODE_TTL_MS,
       });
@@ -508,10 +519,24 @@ const make = Effect.gen(function* () {
         });
       }
     }
-    const code = yield* mintCode(input.authorization, access, approvedAtRevocationCount);
+    // Only a signed-in owner who saw what the app asked for grants it; a code says nothing of it.
+    const secretsAnswer = decision._tag === "browser-session" && decision.secretsAnswer === true;
+    if (secretsAnswer && (!input.authorization.secretsAnswerRequested || access === "read-only")) {
+      return yield* new McpOAuthPageError({
+        description:
+          "This app did not ask to answer secret prompts, or read-only access cannot answer them.",
+      });
+    }
+    const code = yield* mintCode(
+      input.authorization,
+      access,
+      secretsAnswer,
+      approvedAtRevocationCount,
+    );
     yield* Effect.logInfo("Approved an MCP client sign-in.", {
       client: input.authorization.client.name,
       access,
+      secretsAnswer,
       method: decision._tag,
     });
     return redirectWith(input.authorization.redirectUri, {
@@ -572,6 +597,7 @@ const make = Effect.gen(function* () {
           label: pending.clientName,
           access: pending.access,
           peerLink: pending.peerLink,
+          secretsAnswer: pending.secretsAnswer,
           client: deriveAuthClientMetadata({ request }),
           approvedAtRevocationCount: pending.approvedAtRevocationCount,
         })
@@ -590,7 +616,10 @@ const make = Effect.gen(function* () {
         access_token: issued.token,
         token_type: "Bearer",
         expires_in: Math.max(0, Math.floor((issued.expiresAt.epochMilliseconds - now) / 1000)),
-        scope: encodeOAuthScope(mcpClientScopes(pending.access)),
+        scope: encodeOAuthScope([
+          ...mcpClientScopes(pending.access),
+          ...(pending.secretsAnswer ? [AuthSecretsAnswerScope] : []),
+        ]),
       };
     },
   );
@@ -642,6 +671,7 @@ export const layerMcpClientAuthenticator = Layer.effect(
                     access: client.access,
                     linked: client.peerLink,
                     linkExpiresAt: client.linkExpiresAt,
+                    ...(client.secretsAnswer === true ? { secretsAnswer: true } : {}),
                     ...(client.peerLink ? {} : { hostedAppUrl }),
                   },
                   capabilities: new Set<McpInvocationContext.McpCapability>([

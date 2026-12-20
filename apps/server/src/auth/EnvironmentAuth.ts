@@ -104,6 +104,8 @@ export interface McpClientSession {
   readonly peerLink: boolean;
   /** When a peer link's session ends unless it is used again; the linking side keeps this. */
   readonly linkExpiresAt?: DateTime.Utc;
+  /** Approved for `AuthSecretsAnswerScope`. */
+  readonly secretsAnswer?: boolean;
 }
 
 /** What Connections calls a client session: its label, or its browser and system. */
@@ -653,6 +655,8 @@ export class EnvironmentAuth extends Context.Service<
       readonly access: AuthMcpClientAccess;
       readonly peerLink: boolean;
       readonly client: AuthClientMetadata;
+      /** Grants `AuthSecretsAnswerScope`. Never to a peer link or a read-only client. */
+      readonly secretsAnswer?: boolean;
       /**
        * `otherSessionRevocationCount` read before the sign-in was approved. The session is
        * refused when "revoke all others" has run since.
@@ -1678,6 +1682,11 @@ export const make = Effect.gen(function* () {
               ? (session.runtimeModeCeiling ?? "approval-required")
               : "read-only",
             peerLink: session.peerLink === true,
+            // A peer link's work stays within its link, so it never answers this side's agents.
+            secretsAnswer:
+              session.secretsAnswer === true &&
+              session.peerLink !== true &&
+              session.scopes.includes(AuthOrchestrationOperateScope),
           } satisfies McpClientSession;
           if (session.peerLink !== true || session.expiresAt === undefined) return client;
           return {
@@ -1717,6 +1726,8 @@ export const make = Effect.gen(function* () {
         ttl: MCP_CLIENT_SESSION_TTL,
         ...(input.access === "read-only" ? {} : { runtimeModeCeiling: input.access }),
         peerLink: input.peerLink,
+        secretsAnswer:
+          input.secretsAnswer === true && !input.peerLink && input.access !== "read-only",
         client: { ...input.client, label: input.label, deviceType: "bot" },
       })
       .pipe(

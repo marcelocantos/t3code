@@ -186,6 +186,9 @@ export const layer = HttpApiBuilder.group(
                   oneClickAccess: AuthMcpClientAccess.literals.filter((access) =>
                     mcpClientScopes(access).every((scope) => session.scopes.includes(scope)),
                   ),
+                  ...(resolved.secretsAnswerRequested
+                    ? { secretsAnswerRequested: true as const }
+                    : {}),
                 }),
           };
         }),

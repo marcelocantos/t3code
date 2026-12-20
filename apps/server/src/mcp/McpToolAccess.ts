@@ -209,6 +209,47 @@ export const writesOwnerWork = <P, A, E, R>(
   );
 };
 
+const secretsAnswerDenied = new OrchestratorMcpFailure({
+  code: "capability_denied",
+  message:
+    "Answering secret prompts needs an outside MCP client approved for the secrets:answer scope. Sign in again and approve it from a signed-in browser.",
+});
+
+/**
+ * Answers an agent's secret prompt with values the caller chooses. Only an outside client signed
+ * in with `AuthSecretsAnswerScope` may: never an agent, a peer link or a read-only client. Its
+ * threads must sit within the client's modes, as for any other write to them. Never forwarded.
+ */
+export const answersSecrets = <P, A, E, R>(
+  thread: (params: P) => ThreadId | undefined,
+  handle: (params: P) => Effect.Effect<A, E, R>,
+) => {
+  const check = Effect.fn("McpToolAccess.answersSecrets")(function* (params: P) {
+    const scope = yield* McpInvocationContext.McpInvocationContext;
+    if (
+      scope.thread !== undefined ||
+      scope.client === undefined ||
+      scope.client.linked === true ||
+      scope.client.secretsAnswer !== true
+    ) {
+      return yield* secretsAnswerDenied;
+    }
+    const caller = yield* orchestratingCaller;
+    const threadId = thread(params);
+    if (threadId === undefined) return;
+    const target = yield* caller.threads
+      .getThreadShell(threadId)
+      .pipe(Effect.mapError(unavailable));
+    if (target !== null && target.deletedAt === null) {
+      yield* assertTargetWithinLimits(caller.limits, target);
+    }
+  });
+  return declare(
+    (params: P) => check(params).pipe(Effect.flatMap(() => handle(params))),
+    () => Effect.fail(secretsAnswerDenied),
+  );
+};
+
 /** Requires handler capability checks, not thread control; linked work is refused the same way. */
 export const writesWithCapability = <P, A, E, R>(handle: (params: P) => Effect.Effect<A, E, R>) =>
   declare(

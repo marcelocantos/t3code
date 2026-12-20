@@ -3,6 +3,7 @@ import { AuthMcpClientAccess, RuntimeMode } from "@t3tools/contracts";
 
 import {
   agentRedirectUrl,
+  canGrantSecretsAnswer,
   resolveApprovalDecision,
   resolveMcpAccess,
 } from "./ConnectAgentSurface.logic";
@@ -61,4 +62,37 @@ it("follows only https or loopback http redirects to an agent", () => {
   ]) {
     expect(agentRedirectUrl(url), url).toBeNull();
   }
+});
+
+it("sends secretsAnswer only when the app asked, without a code, beyond read only", () => {
+  const details = {
+    clientName: "Jevons",
+    redirectHost: "localhost:51234",
+    environmentHost: "box.example.ts.net",
+    csrfToken: "csrf",
+    oneClickAccess: AuthMcpClientAccess.literals,
+    secretsAnswerRequested: true as const,
+  };
+  expect(
+    resolveApprovalDecision({ code: "", access: "full-access", details, secretsAnswer: true }),
+  ).toEqual({
+    _tag: "browser-session",
+    access: "full-access",
+    csrfToken: "csrf",
+    secretsAnswer: true,
+  });
+  const { secretsAnswerRequested: _asked, ...unasked } = details;
+  // Unticked, unasked, read only or with a code: nothing more is granted.
+  for (const input of [
+    { code: "", access: "full-access", details, secretsAnswer: false },
+    { code: "", access: "full-access", details: unasked, secretsAnswer: true },
+    { code: "", access: "read-only", details, secretsAnswer: true },
+  ] as const) {
+    expect(resolveApprovalDecision(input)).not.toHaveProperty("secretsAnswer");
+  }
+  expect(
+    resolveApprovalDecision({ code: "7K2P9QXR4MZT", access: "auto", details, secretsAnswer: true }),
+  ).toEqual({ _tag: "pairing-code", access: "auto", code: "7K2P9QXR4MZT" });
+  expect(canGrantSecretsAnswer({ code: "", access: "auto", details })).toBe(true);
+  expect(canGrantSecretsAnswer({ code: "", access: null, details })).toBe(false);
 });

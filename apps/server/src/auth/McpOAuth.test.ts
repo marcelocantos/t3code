@@ -959,6 +959,166 @@ it.live("one-click approves only access the browser session holds the scopes for
   ),
 );
 
+it.live("grants secrets:answer only to an app that asked, approved from a signed-in browser", () =>
+  withRoutes((handler, auth) =>
+    Effect.gen(function* () {
+      const clientId = yield* registeredClientId(handler);
+      const pairing = yield* auth.issuePairingCredential({ scopes: [...AuthStandardClientScopes] });
+      const cookie = (yield* handler(
+        at("/api/auth/browser-session", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: encodeJson({ credential: pairing.credential }),
+        }),
+      )).headers
+        .getSetCookie()[0]!
+        .split(";", 1)[0]!;
+      const asking = {
+        ...authorizeParams(clientId),
+        scope: "orchestration:operate secrets:answer",
+      };
+      const plain = authorizeParams(clientId);
+      const details = (params: Record<string, string>) =>
+        handler(postJson("/oauth/mcp/approval", params, cookie)).pipe(
+          Effect.flatMap(json<{ csrfToken?: string; secretsAnswerRequested?: boolean }>),
+        );
+      const signIn = (
+        params: Record<string, string>,
+        decision: Record<string, unknown>,
+        credential: string | undefined = cookie,
+      ) =>
+        Effect.gen(function* () {
+          const decided = yield* decide(
+            handler,
+            params,
+            decision as Record<string, string>,
+            credential,
+          );
+          if (decided.redirectTo === undefined) return { refused: decided.message } as const;
+          const code = new URL(decided.redirectTo).searchParams.get("code")!;
+          const token = yield* handler(
+            at(
+              "/oauth/mcp/token",
+              form({
+                grant_type: "authorization_code",
+                code,
+                redirect_uri: params.redirect_uri!,
+                client_id: clientId,
+                code_verifier: verifier,
+                resource: `${ORIGIN}/mcp`,
+              }),
+            ),
+          ).pipe(Effect.flatMap(json<{ access_token: string; scope: string }>));
+          const client = yield* auth.authenticateMcpClient(
+            HttpServerRequest.fromWeb(
+              at("/mcp", { headers: { authorization: `Bearer ${token.access_token}` } }),
+            ),
+          );
+          return { scope: token.scope, secretsAnswer: client.secretsAnswer === true } as const;
+        });
+
+      const askingDetails = yield* details(asking);
+      expect(askingDetails.secretsAnswerRequested).toBe(true);
+      expect((yield* details(plain)).secretsAnswerRequested).toBeUndefined();
+
+      const granted = yield* signIn(asking, {
+        _tag: "browser-session",
+        access: "full-access",
+        csrfToken: askingDetails.csrfToken!,
+        secretsAnswer: true,
+      });
+      expect(granted).toEqual({
+        scope:
+          "orchestration:read orchestration:operate settings:write source-control:write secrets:answer",
+        secretsAnswer: true,
+      });
+
+      // Asking alone grants nothing: the owner ticks it.
+      expect(
+        yield* signIn(asking, {
+          _tag: "browser-session",
+          access: "auto",
+          csrfToken: askingDetails.csrfToken!,
+        }),
+      ).toEqual({ scope: "orchestration:read orchestration:operate", secretsAnswer: false });
+
+      // An app that did not ask cannot be given it, nor can read-only access.
+      const plainDetails = yield* details(plain);
+      for (const [params, csrfToken, access] of [
+        [plain, plainDetails.csrfToken!, "auto"],
+        [asking, askingDetails.csrfToken!, "read-only"],
+      ] as const) {
+        const refused = yield* signIn(params, {
+          _tag: "browser-session",
+          access,
+          csrfToken,
+          secretsAnswer: true,
+        });
+        expect(refused).toEqual({ refused: expect.stringContaining("secret prompts") });
+      }
+
+      // A pairing code never carries it, whatever the app asked.
+      const viaCode = yield* signIn(
+        asking,
+        {
+          _tag: "pairing-code",
+          access: "auto",
+          code: (yield* auth.issuePairingCredential()).credential,
+          secretsAnswer: true,
+        },
+        undefined,
+      );
+      expect(viaCode).toEqual({
+        scope: "orchestration:read orchestration:operate",
+        secretsAnswer: false,
+      });
+
+      // Never advertised: linking environments decode scopes_supported strictly.
+      const metadata = yield* handler(at("/.well-known/oauth-authorization-server")).pipe(
+        Effect.flatMap(json<{ scopes_supported: ReadonlyArray<string> }>),
+      );
+      expect(metadata.scopes_supported).not.toContain("secrets:answer");
+    }),
+  ),
+);
+
+it.effect("never grants secrets:answer to a peer link or a read-only session", () =>
+  Effect.gen(function* () {
+    const auth = yield* EnvironmentAuth.EnvironmentAuth;
+    const check = (input: { readonly access: AuthMcpClientAccess; readonly peerLink: boolean }) =>
+      auth
+        .issueMcpClientSession({
+          label: "Jevons",
+          client: { deviceType: "bot" },
+          secretsAnswer: true,
+          ...input,
+        })
+        .pipe(
+          Effect.flatMap((issued) =>
+            auth.authenticateMcpClient(
+              HttpServerRequest.fromWeb(
+                at("/mcp", { headers: { authorization: `Bearer ${issued.token}` } }),
+              ),
+            ),
+          ),
+          Effect.map((client) => client.secretsAnswer === true),
+        );
+    expect(yield* check({ access: "full-access", peerLink: false })).toBe(true);
+    expect(yield* check({ access: "full-access", peerLink: true })).toBe(false);
+    expect(yield* check({ access: "read-only", peerLink: false })).toBe(false);
+    // A claim, never a stored scope: an older server must still decode every session row.
+    const stored = yield* auth.listSessions();
+    expect(JSON.stringify(stored)).toContain("Jevons");
+    expect(JSON.stringify(stored)).not.toContain("secrets:answer");
+  }).pipe(
+    Effect.provide(
+      layerEnvironmentAuth.pipe(
+        Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+      ),
+    ),
+  ),
+);
+
 it("matches loopback redirects on everything but the port, and https redirects exactly", () => {
   const matches = McpOAuth.redirectMatches;
   expect(matches("http://localhost/callback", "http://localhost:9/callback")).toBe(true);

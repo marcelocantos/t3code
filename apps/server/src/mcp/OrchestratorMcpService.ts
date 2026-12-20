@@ -2764,9 +2764,10 @@ const make = Effect.gen(function* () {
                 yield* record("cancelled");
                 return "cancelled" as const;
               }
-              // A steering restart replaced the run's root, so this request belonged to
-              // the superseded attempt: its card can never be answered into that attempt,
-              // and the call must stop blocking the agent's turn.
+              // A steering restart superseded this attempt, and only this call hands out the
+              // ref, so a value saved now would reach no one, whoever answers (the app or
+              // t3_secret_request). Cancel it so the call stops blocking the agent's turn; a
+              // client that answers cards queues its own messages while one is pending.
               if (current.rootNodeId !== nodeId) {
                 yield* record("cancelled");
                 return "cancelled" as const;
