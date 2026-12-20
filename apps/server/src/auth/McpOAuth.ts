@@ -190,6 +190,8 @@ export interface AuthorizationRequest {
   readonly state: Redacted.Redacted<string> | undefined;
   readonly resource: string;
   readonly issuer: string;
+  /** As sent, so the page's CSRF token can bind it. */
+  readonly scope: string | undefined;
   /** The app asked for `AuthSecretsAnswerScope`; never true for a peer link. */
   readonly secretsAnswerRequested: boolean;
 }
@@ -329,6 +331,9 @@ const make = Effect.gen(function* () {
         authorization.client.clientId,
         authorization.redirectUri,
         authorization.codeChallenge,
+        // A decision may not ask for more than the page that was shown.
+        authorization.scope ?? null,
+        authorization.secretsAnswerRequested,
       ]),
     );
 
@@ -428,6 +433,7 @@ const make = Effect.gen(function* () {
       state,
       resource: urls.resource,
       issuer: urls.issuer,
+      scope: request.scope,
       secretsAnswerRequested:
         !client.peerLink &&
         parseOAuthScope(request.scope ?? "")?.includes(AuthSecretsAnswerScope) === true,

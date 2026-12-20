@@ -46,7 +46,9 @@ const NETWORK = "HomeNet-91b2";
 const MALFORMED = 948_271_633;
 const MISNAMED = "misnamed-4d7e1b";
 const REFUSED = "refused-a8c3f0";
-const SENTINELS = [SECRET, NETWORK, String(MALFORMED), MISNAMED, REFUSED];
+const DECLINED = "declined-5c0e9d";
+const STRAY = "stray-2b6f18";
+const SENTINELS = [SECRET, NETWORK, String(MALFORMED), MISNAMED, REFUSED, DECLINED, STRAY];
 
 /** One agent's pending Wi-Fi card, with the commands that recorded what became of it. */
 const makeThreads = () => {
@@ -262,6 +264,29 @@ it.effect(
           answer: { type: "save", values: { ssid: REFUSED, password: REFUSED } },
         });
         expect(text(refused)).toBe("Tool 't3_secret_request' not found");
+
+        // An answer carrying keys its type does not take is refused, and the card stays pending.
+        for (const answer of [
+          { type: "decline", values: { ssid: DECLINED, password: DECLINED } },
+          { type: "decline", [DECLINED]: DECLINED },
+          { type: "save", values: { ssid: NETWORK, password: SECRET }, note: STRAY },
+        ]) {
+          const extra = yield* jevons.call({ action: "respond", threadId, turnItemId, answer });
+          expect.soft(text(extra)).toContain("one string per field name");
+        }
+        // Arguments the tool cannot decode, a secret in the wrong place among them, get one fixed
+        // sentence that names nothing sent.
+        for (const args of [
+          { action: STRAY, threadId },
+          { action: "respond", threadId: MALFORMED, turnItemId },
+          { action: "respond", threadId, turnItemId: { password: STRAY } },
+          { action: "respond", threadId, turnItemId, values: { password: STRAY } },
+          { action: "respond", threadId, turnItemId, [STRAY]: true },
+        ]) {
+          const stray = yield* jevons.call(args);
+          expect.soft(text(stray)).toMatch(/^Pass only action \(list, read or respond\)/u);
+        }
+        expect(threads.dispatched).toEqual([]);
 
         // Malformed and misnamed answers are refused without quoting them.
         const malformed = yield* jevons.call({

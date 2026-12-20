@@ -1295,6 +1295,8 @@ const MAX_SECRET_VALUES = 64;
 const MAX_SECRET_VALUE_CHARS = 16_384;
 const SECRET_ANSWER_SHAPE =
   "answer must be {type: save, values} with one string per field name, or {type: decline}.";
+const SECRET_ARGUMENTS_SHAPE =
+  "Pass only action (list, read or respond), threadId, and optionally turnItemId and answer.";
 
 /**
  * Why a `t3_secret_request` call's `answer` cannot be decoded, without quoting any of it, or
@@ -1306,6 +1308,9 @@ const secretAnswerProblem = (payload: unknown): string | undefined => {
   if (answer === undefined || answer === null) return undefined;
   if (!Predicate.isObject(answer) || Array.isArray(answer)) return SECRET_ANSWER_SHAPE;
   const { type, values } = answer as { readonly type?: unknown; readonly values?: unknown };
+  // The schema would drop extra keys and act anyway, so a confused sender is told instead.
+  const keys = type === "decline" ? ["type"] : ["type", "values"];
+  if (Object.keys(answer).some((key) => !keys.includes(key))) return SECRET_ANSWER_SHAPE;
   if (type === "decline") return undefined;
   if (type !== "save" || !Predicate.isObject(values) || Array.isArray(values)) {
     return SECRET_ANSWER_SHAPE;
@@ -1322,11 +1327,16 @@ const secretAnswerProblem = (payload: unknown): string | undefined => {
   return undefined;
 };
 
+/** The toolkit's own argument decoder, asked only whether it accepts: any reason is discarded. */
+const decodeSecretRequestArguments = Schema.decodeUnknownOption(
+  Schema.toCodecJson(
+    decodeAsAdvertised(SecretRequestToolkit).tools[SECRET_REQUEST_TOOL_NAME].parametersSchema,
+  ),
+);
+
 /**
- * `t3_secret_request` answers carry secrets. Their shape is checked here, before the toolkit
- * decodes them, because a schema error quotes the value it rejects. Arguments are never put on a
- * span either: the `/mcp` auth middleware keeps `RecordToolArguments` off for the request's span,
- * and this keeps it off for the toolkit's, which in-process calls reach without that middleware.
+ * Secret-bearing arguments reach the toolkit only if it will accept them, so refusals are fixed
+ * text. They stay off spans too, here for in-process calls the `/mcp` auth middleware never sees.
  */
 const withSecretInputRedaction = Effect.fn("McpHttpServer.withSecretInputRedaction")(function* <
   A,
@@ -1341,7 +1351,11 @@ const withSecretInputRedaction = Effect.fn("McpHttpServer.withSecretInputRedacti
       return server.addTool({
         ...options,
         handle: (payload) => {
-          const problem = secretAnswerProblem(payload);
+          const problem =
+            secretAnswerProblem(payload) ??
+            (Option.isNone(decodeSecretRequestArguments(payload ?? {}))
+              ? SECRET_ARGUMENTS_SHAPE
+              : undefined);
           return problem === undefined
             ? options
                 .handle(payload)
