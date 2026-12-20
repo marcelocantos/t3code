@@ -28,7 +28,9 @@ import * as Sqlite from "../persistence/Sqlite.ts";
 import * as EnvironmentAuth from "./EnvironmentAuth.ts";
 import * as McpOAuth from "./McpOAuth.ts";
 import * as McpOAuthHttp from "./mcpOAuthHttp.ts";
+import * as PayloadSigner from "./PayloadSigner.ts";
 import * as ServerSecretStore from "./ServerSecretStore.ts";
+import { base64UrlDecodeUtf8 } from "./utils.ts";
 import * as AuthHttp from "./http.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 
@@ -990,6 +992,29 @@ it.live("grants secrets:answer only to an app that asked, approved from a signed
         expect(refused).toEqual({ refused: expect.stringContaining("secret prompts") });
       }
 
+      // The page's token covers the scope it was shown: a post cannot add or drop it.
+      for (const [params, csrfToken, secretsAnswer] of [
+        [asking, plainDetails.csrfToken!, true],
+        [{ ...plain, scope: "orchestration:read" }, plainDetails.csrfToken!, false],
+        [plain, askingDetails.csrfToken!, false],
+      ] as const) {
+        const swapped = yield* signIn(params, {
+          _tag: "browser-session",
+          access: "full-access",
+          csrfToken,
+          ...(secretsAnswer ? { secretsAnswer } : {}),
+        });
+        expect(swapped).toEqual({ refused: expect.stringContaining("cannot approve") });
+      }
+      // The same token still approves what it was issued for.
+      expect(
+        yield* signIn(plain, {
+          _tag: "browser-session",
+          access: "auto",
+          csrfToken: plainDetails.csrfToken!,
+        }),
+      ).toEqual({ scope: "orchestration:read orchestration:operate", secretsAnswer: false });
+
       // A pairing code never carries it, whatever the app asked.
       const viaCode = yield* signIn(
         asking,
@@ -1014,6 +1039,48 @@ it.live("grants secrets:answer only to an app that asked, approved from a signed
     }),
   ),
 );
+
+/** The session claims and scopes a server from before `sak` decodes, copied, not imported. */
+const PreviousScopes = Schema.Array(
+  Schema.Literals([
+    "orchestration:read",
+    "orchestration:operate",
+    "settings:write",
+    "providers:manage",
+    "environment:maintain",
+    "preview:operate",
+    "diagnostics:read",
+    "terminal:read",
+    "terminal:operate",
+    "filesystem:read",
+    "filesystem:write",
+    "review:write",
+    "source-control:write",
+    "access:read",
+    "access:write",
+    "relay:read",
+    "relay:write",
+    "relay:configure",
+  ]),
+);
+const PreviousSessionClaims = Schema.Struct({
+  v: Schema.Literals([1, 2]),
+  kind: Schema.Literal("session"),
+  sid: Schema.String,
+  sub: Schema.String,
+  scopes: PreviousScopes,
+  method: Schema.Literals(["browser-session-cookie", "bearer-access-token", "dpop-access-token"]),
+  jkt: Schema.optionalKey(Schema.String),
+  rtc: Schema.optionalKey(Schema.String),
+  plk: Schema.optionalKey(Schema.Literal(1)),
+  rnw: Schema.optionalKey(Schema.Literal(1)),
+  iat: Schema.Number,
+  exp: Schema.Number,
+});
+const decodePreviousSessionClaims = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(PreviousSessionClaims),
+);
+const decodePreviousScopes = Schema.decodeEffect(PreviousScopes);
 
 it.effect("never grants secrets:answer to a peer link or a read-only session", () =>
   Effect.gen(function* () {
@@ -1043,6 +1110,26 @@ it.effect("never grants secrets:answer to a peer link or a read-only session", (
     const stored = yield* auth.listSessions();
     expect(JSON.stringify(stored)).toContain("Jevons");
     expect(JSON.stringify(stored)).not.toContain("secrets:answer");
+
+    // A rollback: the previous server checks the signature, decodes the claims, then the row.
+    const issued = yield* auth.issueMcpClientSession({
+      label: "Jevons rollback",
+      access: "full-access",
+      peerLink: false,
+      client: { deviceType: "bot" },
+      secretsAnswer: true,
+    });
+    const [payload, signature] = issued.token.split(".") as [string, string];
+    const signer = yield* PayloadSigner.make("server-signing-key");
+    expect(yield* signer.verify(payload, signature)).toBe(true);
+    const json = base64UrlDecodeUtf8(payload);
+    expect(JSON.parse(json)).toMatchObject({ sak: 1 });
+    const claims = yield* decodePreviousSessionClaims(json);
+    expect(claims).not.toHaveProperty("sak");
+    expect(claims.scopes).toContain("orchestration:operate");
+    const row = (yield* auth.listSessions()).find((session) => session.sessionId === claims.sid);
+    const scopes = yield* decodePreviousScopes(row!.scopes);
+    expect(scopes).toEqual(claims.scopes);
   }).pipe(
     Effect.provide(
       layerEnvironmentAuth.pipe(
