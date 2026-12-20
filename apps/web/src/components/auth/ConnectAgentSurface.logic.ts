@@ -24,14 +24,30 @@ export function resolveMcpAccess(
     : access;
 }
 
+/** Whether the owner can grant answering secret prompts here: never with a code or read only. */
+export function canGrantSecretsAnswer(input: {
+  readonly code: string;
+  readonly access: AuthMcpClientAccess | null;
+  readonly details: AuthMcpApprovalDetails;
+}): boolean {
+  return (
+    input.details.secretsAnswerRequested === true &&
+    input.code.trim().length === 0 &&
+    input.access !== null &&
+    input.access !== "read-only"
+  );
+}
+
 /**
  * What Approve sends. A typed code is always checked as a code, even when the browser's
  * session could approve, and a level-bound code sends its own level. Null: nothing to send.
+ * `secretsAnswer` is sent only where `canGrantSecretsAnswer` allows it.
  */
 export function resolveApprovalDecision(input: {
   readonly code: string;
   readonly access: AuthMcpClientAccess;
   readonly details: AuthMcpApprovalDetails;
+  readonly secretsAnswer?: boolean;
 }): Exclude<AuthMcpApprovalDecision, { readonly _tag: "deny" }> | null {
   const code = input.code.trim();
   if (code.length > 0) {
@@ -42,9 +58,10 @@ export function resolveApprovalDecision(input: {
     };
   }
   const { csrfToken, oneClickAccess } = input.details;
-  return csrfToken !== undefined && (oneClickAccess ?? []).includes(input.access)
-    ? { _tag: "browser-session", access: input.access, csrfToken }
-    : null;
+  if (csrfToken === undefined || !(oneClickAccess ?? []).includes(input.access)) return null;
+  return input.secretsAnswer === true && canGrantSecretsAnswer(input)
+    ? { _tag: "browser-session", access: input.access, csrfToken, secretsAnswer: true }
+    : { _tag: "browser-session", access: input.access, csrfToken };
 }
 
 /**

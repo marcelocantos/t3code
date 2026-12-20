@@ -24,12 +24,14 @@ import { runPrimaryHttp } from "~/lib/runtime";
 import { cn } from "~/lib/utils";
 import {
   agentRedirectUrl,
+  canGrantSecretsAnswer,
   resolveApprovalDecision,
   resolveMcpAccess,
 } from "./ConnectAgentSurface.logic";
 import { runtimeModeConfig } from "../chat/runtimeModeConfig";
 import { Alert, AlertDescription } from "../ui/alert";
 import { Button } from "../ui/button";
+import { Checkbox } from "../ui/checkbox";
 import { Input } from "../ui/input";
 import { RadioGroup } from "../ui/radio-group";
 import { Spinner } from "../ui/spinner";
@@ -155,6 +157,7 @@ export function McpConsent({
   const [loaded, setLoaded] = useState<Loaded>({ status: "loading" });
   const [requestedAccess, setAccess] = useState<AuthMcpClientAccess | null>(null);
   const [pairingCode, setPairingCode] = useState("");
+  const [secretsAnswer, setSecretsAnswer] = useState(false);
   const [armed, setArmed] = useState(false);
   const access =
     requireLevelChoice && requestedAccess === null
@@ -213,7 +216,7 @@ export function McpConsent({
         ? { _tag: "deny" }
         : access === null
           ? null
-          : resolveApprovalDecision({ code: pairingCode, access, details });
+          : resolveApprovalDecision({ code: pairingCode, access, details, secretsAnswer });
     if (decision === null) return;
     setPending(choice);
     setErrorMessage("");
@@ -265,6 +268,7 @@ export function McpConsent({
   // A code from "Use T3 Code in another app" names its level, so the page does not ask again.
   const codeAccess = parseMcpApprovalCode(pairingCode)?.access;
   const approveLevel = codeAccess ?? access;
+  const secretsAnswerGrantable = canGrantSecretsAnswer({ code: pairingCode, access, details });
 
   return (
     <StandalonePage>
@@ -395,6 +399,36 @@ export function McpConsent({
             </p>
           </div>
         )}
+
+        {details.secretsAnswerRequested ? (
+          <div className="space-y-1.5 rounded-lg border border-border px-3 py-2.5">
+            <label className="flex items-start gap-3 text-sm" htmlFor="connect-agent-secrets">
+              <Checkbox
+                id="connect-agent-secrets"
+                className="mt-0.5"
+                checked={secretsAnswer && secretsAnswerGrantable}
+                disabled={!secretsAnswerGrantable || pending !== null}
+                onCheckedChange={(checked) => setSecretsAnswer(checked === true)}
+              />
+              <span className="min-w-0">
+                <span className="block font-medium">
+                  <T>Also let it answer secret prompts</T>
+                </span>
+                <span className="block text-xs text-muted-foreground">
+                  <T>
+                    It can fill in the passwords and keys agents ask you for, with any values it
+                    chooses, and agents will use them.
+                  </T>
+                </span>
+              </span>
+            </label>
+            {secretsAnswerGrantable ? null : (
+              <p className="text-xs text-muted-foreground">
+                <T>Only without a sign-in code, and with access beyond read only.</T>
+              </p>
+            )}
+          </div>
+        ) : null}
 
         {errorMessage ? (
           <Alert variant="error">

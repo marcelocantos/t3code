@@ -195,6 +195,9 @@ export const layerWithLinkState = <E = never>(
                     oneClickAccess: AuthMcpClientAccess.literals.filter((access) =>
                       mcpClientScopes(access).every((scope) => session.scopes.includes(scope)),
                     ),
+                    ...(resolved.secretsAnswerRequested
+                      ? { secretsAnswerRequested: true as const }
+                      : {}),
                   }),
             };
           }),

@@ -61,6 +61,17 @@ model.
   picks its own modes, so only a caller at the broadest mode a thread may run in here (full access,
   or an administrator's ceiling below it) can start or change runs, change what workflows store, or
   read webhook paths. Narrower callers can still read runs.
+- **Answering an agent's secret prompt from outside is its own grant, `secrets:answer`.** Its holder
+  can feed an agent values of its choosing, such as an attacker's Wi-Fi network, so nothing implies
+  it: an MCP sign-in gets it only when the app asks for that scope and the owner ticks it on the
+  consent page from a signed-in browser, beyond read only. A pairing code, a peer link and an agent
+  never get it. Sessions carry it as a signed claim rather than a stored scope, so older servers
+  and stored session rows never see an unknown scope, and it is left out of `scopes_supported`,
+  which linking environments decode strictly. `t3_secret_request` checks the answer's shape at MCP
+  dispatch before decoding, because schema errors can quote what they reject, and `/mcp` never
+  records tool arguments on spans; it returns status only, and the agent still receives only a
+  one-use ref or file. A steering restart still cancels a pending card whoever answers it, since
+  only the superseded `request_secret` call could hand out its ref.
 - **A project's worktree layout commands run only as a person approved them.** The commands come
   from the project folder's `t3.json` and run as the server's OS user, so each runs only after a
   client session holding `terminal:operate` approved its exact text for that project.
