@@ -9332,7 +9332,11 @@
           [
             "term",
             "select",
-            { "cr": "change requesty", "mr": "merge requesty", "other": "pull requesty" }
+            {
+              "cr": "change requesty",
+              "mr": "merge requesty",
+              "other": "pull requesty"
+            }
           ]
         ],
         "many": [
@@ -9341,7 +9345,11 @@
           [
             "term",
             "select",
-            { "cr": "change requestów", "mr": "merge requestów", "other": "pull requestów" }
+            {
+              "cr": "change requestów",
+              "mr": "merge requestów",
+              "other": "pull requestów"
+            }
           ]
         ],
         "one": [
@@ -9350,7 +9358,11 @@
           [
             "term",
             "select",
-            { "cr": "change request", "mr": "merge request", "other": "pull request" }
+            {
+              "cr": "change request",
+              "mr": "merge request",
+              "other": "pull request"
+            }
           ]
         ],
         "other": [
@@ -9359,7 +9371,11 @@
           [
             "term",
             "select",
-            { "cr": "change requesta", "mr": "merge requesta", "other": "pull requesta" }
+            {
+              "cr": "change requesta",
+              "mr": "merge requesta",
+              "other": "pull requesta"
+            }
           ]
         ]
       }
@@ -10350,6 +10366,9 @@
   "49e3cf16b3ac3e5f": "Dostęp",
   "9699d255b374e215": "Co może robić",
   "86f5769278f5fa4d": "Poza tylko odczytem może uruchamiać wątki, wysyłać im wiadomości i zatrzymywać je, a żaden z nich nie może działać z uprawnieniami większymi niż wybrany tryb.",
+  "a79d9373ae3c29f7": "Also let it answer secret prompts",
+  "4a5a1a7648a6ca09": "It can fill in the passwords and keys agents ask you for, with any values it chooses, and agents will use them.",
+  "86324bdb74042271": "Only without a sign-in code, and with access beyond read only.",
   "c23d250614736b26": "Ten link dodaje backend do tej przeglądarki. Kontynuuj tylko, jeśli mu ufasz.",
   "5d1c75098c21a509": "Ten link parowania ma nieprawidłowy host backendu.",
   "48b511289e51ad01": "W tym linku parowania brakuje hosta backendu lub tokena.",
@@ -12048,6 +12067,7 @@
       "v": "v"
     }
   ],
+  "243165df04a9ec90": "Not delivered",
   "31c5a7eb89641aba": "Edytuj od tego miejsca",
   "918cd5477d0c0e9b": "Pokaż pełną wiadomość",
   "b11d48e47593e6a3": ["Wejście narzędzia\n", ["input"]],
@@ -14825,7 +14845,17 @@
   "ec4bf0bce12d6b9c": "Podlinkowywanie...",
   "3e42814d5a07cf27": "Podlinkuj",
   "2fa87a620c5db1e0": "Podlinkuj pull requesta",
-  "d623762e04508b76": [{ "i": 1, "v": "v" }, " chce scalić do ", { "i": 2, "v": "v" }],
+  "d623762e04508b76": [
+    {
+      "i": 1,
+      "v": "v"
+    },
+    " chce scalić do ",
+    {
+      "i": 2,
+      "v": "v"
+    }
+  ],
   "0c29d9cc83d6b7a4": "Nie udało się zapisać dostępu opiekuna",
   "0132728080519974": [
     "Nie udało się skopiować linku do ",
@@ -16678,7 +16708,14 @@
   "90084d8fffa782d8": "Powiązane przez Ciebie",
   "d7ed527e069220cf": "Utworzone z tego wątku",
   "8f6d43742110dd63": "Powiązane przez agenta",
-  "a3d03da7c8b9912e": ["powiązano", " ", { "i": 1, "v": "v" }],
+  "a3d03da7c8b9912e": [
+    "powiązano",
+    " ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "3b86a20ad2f01d95": "Znalezione w stacku",
   "edd5611a96a67013": "Odrzucone",
   "3d6039f3e56f6448": "Oczekiwanie na stan hosta",
@@ -17457,7 +17494,12 @@
     [
       "count",
       "plural",
-      { "few": "sekundy", "many": "sekund", "one": "sekunda", "other": "sekundy" }
+      {
+        "few": "sekundy",
+        "many": "sekund",
+        "one": "sekunda",
+        "other": "sekundy"
+      }
     ]
   ],
   "ec045fc4902f8611": "Interwał sprawdzania stanu dostawcy",
@@ -20227,7 +20269,13 @@
   "9e36adf4dc5897ed": "Wyłącz",
   "257f2edb4e1d924d": "Włącz",
   "587680cf8c576047": ["Więcej akcji dla ", ["label"]],
-  "66535419d03a76f0": ["Plugin panels unavailable: ", { "i": 1, "v": "v" }],
+  "66535419d03a76f0": [
+    "Plugin panels unavailable: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "e2a2e57b08d12ccc": "No items.",
   "d3e03b771a4b513d": "The plugin request failed.",
   "33a77a852b58003b": "Link cards are read-only; open the link to act on it.",
@@ -25529,8 +25577,21 @@
   "a0a40e4f3b7652dd": [["label"], ": wpisy"],
   "6bfbb7478e35f0f6": "słownik",
   "08af79b31299d04c": [
-    { "i": 1, "v": "v" },
-    { "t": "span", "i": 2, "c": [" przez ", { "i": 3, "v": "v" }] }
+    {
+      "i": 1,
+      "v": "v"
+    },
+    {
+      "t": "span",
+      "i": 2,
+      "c": [
+        " przez ",
+        {
+          "i": 3,
+          "v": "v"
+        }
+      ]
+    }
   ],
   "1d39176684bf17b3": "Nie udało się wstawić instrukcji umiejętności. Wybierz kompletny, czytelny lokalny plik umiejętności.",
   "c626556267b04869": "Nie wysłano podyktowanej wiadomości. Zabezpiecz lub usuń klucze w pierwotnej wersji roboczej i wyślij ponownie.",
@@ -25554,11 +25615,21 @@
     " w ustawieniach Kontroli wersji."
   ],
   "a21254b9f28477f8": ["Konto ", ["label"], " dla ", ["repository"]],
-  "ee6b90e6f14ca6b5": ["Domyślne (", { "t": "RedactedLogin", "i": 1 }, ")"],
+  "ee6b90e6f14ca6b5": [
+    "Domyślne (",
+    {
+      "t": "RedactedLogin",
+      "i": 1
+    },
+    ")"
+  ],
   "affaa9baf4210546": "Domyślne",
   "9074ac3bf0bf490a": [
     "Ten login nie jest już zalogowany, więc ",
-    { "i": 1, "v": "v" },
+    {
+      "i": 1,
+      "v": "v"
+    },
     " używa konta domyślnego."
   ],
   "4e1b110c75783939": "Usuń nadpisanie",

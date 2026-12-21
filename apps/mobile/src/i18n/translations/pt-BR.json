@@ -11622,7 +11622,13 @@
   "1afdb0d53cf1ea38": "No matching project",
   "759ecb221f79ce24": "None of this item's projects are in this environment.",
   "4a1f5190119f7022": ["New thread in ", ["title"]],
-  "66535419d03a76f0": ["Plugin panels unavailable: ", { "i": 1, "v": "v" }],
+  "66535419d03a76f0": [
+    "Plugin panels unavailable: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "8dc1504bdd29f617": "Stop the agent?",
   "9d5e5ae5dc63a53b": ["The plugin panel ", ["panel"], " asks to stop the run it started."],
   "f27bdbd88c137518": "Parar",
@@ -12967,6 +12973,7 @@
   "c8b554791f39f200": [["title"], " ", ["before"], " → ", ["after"], " tokens"],
   "a2195e7a986c1341": "Pendente",
   "c2cd1abeed1da46d": "Compactação do contexto",
+  "aaef6fa87c838969": "Not delivered",
   "c37f986818531665": "Editar mensagem pendente",
   "de5331276861cb54": "Copiar mensagem",
   "afe99176d9110617": "Criar fork a partir desta resposta",
