@@ -1419,7 +1419,7 @@ it.live(
         ...adapter,
         openSession: (input) =>
           Effect.gen(function* () {
-            const queue = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+            const queue = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterEvent>();
             const now = yield* DateTime.now;
             return {
               instanceId,
@@ -1432,7 +1432,7 @@ it.live(
                 status: "ready",
                 cwd: input.runtimePolicy.cwd ?? "/fallback",
                 model: input.modelSelection.model,
-                capabilities: CodexProviderCapabilitiesV2,
+                capabilities: CodexProviderCapabilities,
                 createdAt: now,
                 updatedAt: now,
                 lastError: null,
@@ -1499,7 +1499,7 @@ it.live(
               readThreadSnapshot: () => Effect.die("unused readThreadSnapshot"),
               rollbackThread: () => Effect.die("unused rollbackThread"),
               forkThread: () => Effect.die("unused forkThread"),
-            } satisfies ProviderAdapter.ProviderAdapterV2SessionRuntime;
+            } satisfies ProviderAdapter.ProviderAdapterSessionRuntime;
           }),
       });
       yield* Effect.gen(function* () {
