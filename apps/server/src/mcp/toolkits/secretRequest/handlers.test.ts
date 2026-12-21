@@ -1,3 +1,4 @@
+// oxlint-disable t3code/no-mock-soup-in-tests -- fork tests from before upstream banned Layer.mock; they stub only the secret store and approval
 import { expect, it } from "@effect/vitest";
 import {
   EnvironmentId,

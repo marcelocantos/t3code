@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Builds scratch git repositories and fake app bundles.
+// oxlint-disable effecttsgo/node-builtin-import -- builds scratch git repositories and fake app bundles
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";

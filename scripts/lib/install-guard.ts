@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalConsole:off globalTimers:off globalDate:off extendsNativeError:off
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-console, effecttsgo/global-timers, effecttsgo/global-date, effecttsgo/extends-native-error -- standalone install script with no Effect runtime; it must run before dependencies exist
 // Guards the T3 Code+ install against replacing the running build with a tree that lacks
 // commits the running build has. It uses only node builtins, so install-upgrade-build.ts
 // still runs with plain `node` and no installed packages.
