@@ -290,27 +290,18 @@ describe("resolveReportedProviderEnabled", () => {
     auth: { status: "authenticated" },
   };
 
-  it("keeps a legacy Grok an older server still runs selectable", () => {
+  it("treats the kept Grok CLI driver like any other provider", () => {
     expect(resolveReportedProviderEnabled(settings, null, live)).toBe(true);
-    expect(
-      resolveReportedProviderEnabled(settings, null, { ...live, auth: { status: "unknown" } }),
-    ).toBe(true);
+    // Sign-in and install state are status, not enablement: the instance stays selectable.
     expect(
       resolveReportedProviderEnabled(settings, null, {
         ...live,
         auth: { status: "unauthenticated" },
       }),
-    ).toBe(false);
-    expect(
-      resolveReportedProviderEnabled(settings, null, {
-        ...live,
-        installed: false,
-        availability: "unavailable",
-      }),
-    ).toBe(false);
+    ).toBe(true);
   });
 
-  it("still honors every off switch for a live legacy Grok", () => {
+  it("honors every off switch for Grok", () => {
     const off = (instance: ServerSettings["providerInstances"][ProviderInstanceId]) =>
       resolveReportedProviderEnabled(
         { ...settings, providerInstances: { [instanceId]: instance } },
