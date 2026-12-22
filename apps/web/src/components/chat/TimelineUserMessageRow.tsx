@@ -651,6 +651,8 @@ function UserMessageText(
   props: SentUserMessage & {
     readonly originalText?: string;
     readonly canEdit: boolean;
+    /** Whether the bubble has its 12px padding band, where the Edit link overlays. */
+    readonly padded: boolean;
     readonly threadId: ThreadId | null;
     readonly children: ReactNode;
   },
@@ -672,24 +674,41 @@ function UserMessageText(
   );
 }
 
-// Sits in the bubble's 12px top padding band, so it covers no text even on a one-word bubble and
-// offering the edit never makes the bubble taller. The row clips paint outside the bubble, so it
-// cannot hang over the edge. Touch has no hover, so it stays on screen there, dimmed.
+// The link's box stays inside the bubble's 12px top padding (11px tall) so it never reaches the
+// first line, a code toolbar or audio controls. It takes no clicks until the bubble is hovered or
+// it has focus. On touch it is always on, with a hit area that grows only sideways: the row clips
+// above the bubble and below is text.
 const EDIT_LINK_CLASS_NAME =
-  "absolute end-1.5 top-0.5 z-10 rounded-md bg-message px-1.5 text-2xs font-medium text-message-foreground/80 underline-offset-2 opacity-0 transition-opacity duration-150 before:absolute before:inset-x-0 before:top-0 before:-bottom-1.5 before:content-[''] hover:text-message-foreground hover:underline focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-ring group-hover/bubble:opacity-100 pointer-coarse:opacity-70";
+  "pointer-events-none absolute end-1.5 top-0 z-10 h-2.75 rounded-sm px-1.5 text-2xs leading-2.75 font-medium text-message-foreground/80 underline-offset-2 opacity-0 transition-opacity duration-150 group-hover/bubble:pointer-events-auto group-hover/bubble:opacity-100 hover:text-message-foreground hover:underline focus-visible:pointer-events-auto focus-visible:opacity-100 focus-visible:-outline-offset-1 focus-visible:outline-2 focus-visible:outline-ring pointer-coarse:pointer-events-auto pointer-coarse:text-message-foreground pointer-coarse:underline pointer-coarse:opacity-70 pointer-coarse:before:absolute pointer-coarse:before:inset-y-0 pointer-coarse:before:-start-8 pointer-coarse:before:-end-1.5 pointer-coarse:before:content-['']";
+
+// A bubble with no padding band (media sent without words) has nowhere to overlay a link, so the
+// link sits under the media as a row of its own.
+const EDIT_ROW_LINK_CLASS_NAME =
+  "text-xs font-medium underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-ring";
 
 function EditableUserMessage(
-  props: SentUserMessage & { readonly threadId: ThreadId; readonly children: ReactNode },
+  props: SentUserMessage & {
+    readonly threadId: ThreadId;
+    readonly padded: boolean;
+    readonly children: ReactNode;
+  },
 ) {
   const gt = useGT();
   const [editing, setEditing] = useState(false);
   if (editing) return <UserMessageEditor {...props} onClose={() => setEditing(false)} />;
+  const link = (
+    <button
+      type="button"
+      onClick={() => setEditing(true)}
+      className={props.padded ? EDIT_LINK_CLASS_NAME : EDIT_ROW_LINK_CLASS_NAME}
+    >
+      {gt`Edit`}
+    </button>
+  );
   return (
     <>
       {props.children}
-      <button type="button" onClick={() => setEditing(true)} className={EDIT_LINK_CLASS_NAME}>
-        {gt`Edit`}
-      </button>
+      {props.padded ? link : <div className="mt-3 flex justify-end">{link}</div>}
     </>
   );
 }
@@ -1462,6 +1481,7 @@ function UserTimelineRow({
                       !folded &&
                       ctx.threadRef !== null
                     }
+                    padded={!mediaOnly}
                     environmentId={ctx.activeThreadEnvironmentId}
                     threadId={ctx.threadRef?.threadId ?? null}
                     messageId={row.message.id}
