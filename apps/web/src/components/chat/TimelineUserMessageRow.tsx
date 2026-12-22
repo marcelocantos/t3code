@@ -672,6 +672,12 @@ function UserMessageText(
   );
 }
 
+// Sits in the bubble's 12px top padding band, so it covers no text even on a one-word bubble and
+// offering the edit never makes the bubble taller. The row clips paint outside the bubble, so it
+// cannot hang over the edge. Touch has no hover, so it stays on screen there, dimmed.
+const EDIT_LINK_CLASS_NAME =
+  "absolute end-1.5 top-0.5 z-10 rounded-md bg-message px-1.5 text-2xs font-medium text-message-foreground/80 underline-offset-2 opacity-0 transition-opacity duration-150 before:absolute before:inset-x-0 before:top-0 before:-bottom-1.5 before:content-[''] hover:text-message-foreground hover:underline focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-ring group-hover/bubble:opacity-100 pointer-coarse:opacity-70";
+
 function EditableUserMessage(
   props: SentUserMessage & { readonly threadId: ThreadId; readonly children: ReactNode },
 ) {
@@ -681,15 +687,9 @@ function EditableUserMessage(
   return (
     <>
       {props.children}
-      <div className="mt-3 flex justify-end">
-        <button
-          type="button"
-          onClick={() => setEditing(true)}
-          className="text-xs font-medium underline-offset-2 hover:underline focus-visible:outline-2 focus-visible:outline-ring"
-        >
-          {gt`Edit`}
-        </button>
-      </div>
+      <button type="button" onClick={() => setEditing(true)} className={EDIT_LINK_CLASS_NAME}>
+        {gt`Edit`}
+      </button>
     </>
   );
 }
@@ -1284,7 +1284,7 @@ function UserTimelineRow({
       ) : null}
       <div
         className={cn(
-          "relative min-w-0 max-w-[80%] rounded-2xl text-message-foreground",
+          "group/bubble relative min-w-0 max-w-[80%] rounded-2xl text-message-foreground",
           (mediaAboveText || filesAboveText || row.groupedWithPrevious) && "rounded-tr-md",
           row.groupedWithNext && "rounded-br-md",
           BUBBLE_CHIP_CLASS_NAME,
